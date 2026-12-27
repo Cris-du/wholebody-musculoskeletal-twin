@@ -311,34 +311,61 @@ async function loadGenderRig(gender) {
   });
   musclesGroup.add(musclesGltf.scene);
 
-  // 3. 解析 MakeHuman 高精度一体化亚洲人脸与体表皮肤壳（含顶点色五官与独立水润双眼球！）
+  // 3. 解析 MakeHuman 高精度一体化亚洲人脸与体表皮肤壳（自动保留 GLB 嵌入的高清亚洲肤色/眼球 UV 贴图，兼容实体看脸与半透明透视！）
   const skinMat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
-    vertexColors: true,
-    roughness: 0.46,
+    vertexColors: false,
+    roughness: 0.52,
     metalness: 0.0,
     transparent: skinOpacity < 0.95,
     opacity: skinOpacity,
     depthWrite: skinOpacity >= 0.95,
     side: THREE.FrontSide,
-    clearcoat: 0.08,
+    clearcoat: 0.05,
   });
   const eyeMat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
-    vertexColors: true,
-    roughness: 0.12,
+    vertexColors: false,
+    roughness: 0.10,
     metalness: 0.0,
-    transparent: skinOpacity < 0.55,
+    transparent: true,
     opacity: Math.min(1.0, skinOpacity * 1.6),
-    depthWrite: skinOpacity >= 0.55,
+    depthWrite: true,
+    alphaTest: 0.08,
     clearcoat: 0.85,
+  });
+  const browMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.78,
+    metalness: 0.0,
+    transparent: true,
+    opacity: Math.min(1.0, skinOpacity * 1.4),
+    depthWrite: false,
+    alphaTest: 0.05,
+    side: THREE.DoubleSide,
   });
   const skinMeshes = [];
   skinGltf.scene.traverse((obj) => {
     if (!obj.isMesh) return;
-    const isEye = obj.name.toLowerCase().includes('eye');
-    obj.material = isEye ? eyeMat : skinMat;
+    const lowN = obj.name.toLowerCase();
+    const isBrow = lowN.includes('brow');
+    const isEye = !isBrow && lowN.includes('eye');
+    const origMat = obj.material;
+    const hasMap = !!(origMat && origMat.map);
+    const hasVCol = !!obj.geometry.attributes.color;
+    const targetMat = isBrow ? browMat : (isEye ? eyeMat : skinMat);
+    if (hasMap && !targetMat.map) {
+      targetMat.map = origMat.map;
+      targetMat.map.colorSpace = THREE.SRGBColorSpace;
+      targetMat.vertexColors = false;
+      targetMat.needsUpdate = true;
+    } else if (!hasMap && hasVCol && !targetMat.map && !isBrow) {
+      targetMat.vertexColors = true;
+      targetMat.needsUpdate = true;
+    }
+    obj.material = targetMat;
     obj.userData.isEye = isEye;
+    obj.userData.isBrow = isBrow;
     const posAttr = obj.geometry.attributes.position;
     obj.userData.restArr = new Float32Array(posAttr.array);
     skinMeshes.push(obj);
@@ -368,6 +395,7 @@ async function loadGenderRig(gender) {
     skinGroup,
     skinMat,
     eyeMat,
+    browMat,
     bonesList,
     muscleMap,
     skinMeshes,
@@ -521,13 +549,10 @@ function refreshAll() {
   activeRig.bonesGroup.visible = !isSolidSkin && document.getElementById('chkBones').checked;
   activeRig.musclesGroup.visible = !isSolidSkin;
   if (activeRig.eyeMat) {
-    const isSolidEye = skinOpacity >= 0.55;
-    if (activeRig.eyeMat.transparent === isSolidEye) {
-      activeRig.eyeMat.transparent = !isSolidEye;
-      activeRig.eyeMat.depthWrite = isSolidEye;
-      activeRig.eyeMat.needsUpdate = true;
-    }
-    activeRig.eyeMat.opacity = isSolidEye ? 1.0 : Math.min(1.0, skinOpacity * 1.6);
+    activeRig.eyeMat.opacity = skinOpacity >= 0.55 ? 1.0 : Math.min(1.0, skinOpacity * 1.6);
+  }
+  if (activeRig.browMat) {
+    activeRig.browMat.opacity = Math.min(1.0, skinOpacity * 1.35);
   }
   activeRig.skinGroup.visible = skinOpacity > 0.01;
   if (skinOpacity > 0.01) {
