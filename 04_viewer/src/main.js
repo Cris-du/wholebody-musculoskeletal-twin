@@ -311,17 +311,17 @@ async function loadGenderRig(gender) {
   });
   musclesGroup.add(musclesGltf.scene);
 
-  // 3. 解析 MakeHuman 高精度一体化亚洲人脸与体表皮肤壳（自动保留 GLB 嵌入的高清亚洲肤色/眼球 UV 贴图，兼容实体看脸与半透明透视！）
+  // 3. 解析原生一体化人体与人脸皮肤壳（哑光温润真人肤质，彻底告别塑料油光；兼顾高清纹理与顶点色）
   const skinMat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     vertexColors: false,
-    roughness: 0.52,
+    roughness: 0.72,
     metalness: 0.0,
     transparent: skinOpacity < 0.95,
     opacity: skinOpacity,
     depthWrite: skinOpacity >= 0.95,
     side: THREE.FrontSide,
-    clearcoat: 0.05,
+    clearcoat: 0.0,
   });
   const eyeMat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,

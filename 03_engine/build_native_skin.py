@@ -337,41 +337,77 @@ def main():
     sol.offset = 0.25
     bpy.ops.object.modifier_apply(modifier=sol.name)
 
-    # 5. 高精度 3.2mm Voxel Remesh -> 将 252 块区域彻底熔铸为 100% 密闭无缝的单一实体人体网格！
+    # 5. 高精度 2.8mm Voxel Remesh -> 将 252 块区域彻底熔铸为 100% 密闭无缝的单一实体人体网格！
     rem = native_skin.modifiers.new(name="SeamlessRemesh", type="REMESH")
     rem.mode = "VOXEL"
-    rem.voxel_size = 0.0032
+    rem.voxel_size = 0.0028
     rem.use_smooth_shade = True
     bpy.ops.object.modifier_apply(modifier=rem.name)
     print(f"[REMESH] 密闭无缝原生一体化皮肤: verts={len(native_skin.data.vertices)}, polys={len(native_skin.data.polygons)}", flush=True)
 
-    # 6. 柔和光顺雕刻（消除所有细小体素阶梯与接缝痕，保留锁骨、胸腹肌、五指、耳鼻唇与立体发型！）
+    # 6. 柔和光顺雕刻（消除所有细小体素阶梯与接缝痕）
     sm = native_skin.modifiers.new(name="SculptSmooth", type="CORRECTIVE_SMOOTH")
-    sm.factor = 0.68
-    sm.iterations = 12
+    sm.factor = 0.65
+    sm.iterations = 10
     sm.smooth_type = "LENGTH_WEIGHTED"
     bpy.ops.object.modifier_apply(modifier=sm.name)
 
-    # 7. 保形高精减面至 ~42,000 面（清晰顺滑、细节锐利且加载飞快）
+    # 6.5 在原生左右眼眶精确中心，用对称东亚杏仁形微椭球做柔和布尔凹雕，自然露出眼眶与上下眼睑！
+    # （这样 100% 皮肤拉到 100% 时两只深棕亚洲眼睛自然睁开有神，不再被闭眼皮遮住！）
+    for tag, ec in (("L", eye_l_m), ("R", eye_r_m)):
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=20, radius=1.0, location=tuple(ec + np.array([0.0, -0.0085, 0.0])))
+        cutter = bpy.context.active_object
+        cutter.name = f"EyeSocketCutter_{tag}"
+        # 优雅杏仁形眼裂比例：宽 25mm(半宽12.5mm) × 深 15mm × 高 11.2mm(半高5.6mm)
+        cutter.scale = (0.0128, 0.0155, 0.0058)
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+
+        bpy.ops.object.select_all(action="DESELECT")
+        native_skin.select_set(True)
+        bpy.context.view_layer.objects.active = native_skin
+        bm = native_skin.modifiers.new(name=f"CarveEye_{tag}", type="BOOLEAN")
+        bm.operation = "DIFFERENCE"
+        bm.solver = "EXACT"
+        bm.object = cutter
+        bpy.ops.object.modifier_apply(modifier=bm.name)
+        bpy.data.objects.remove(cutter, do_unlink=True)
+
+    # 眼睑边缘轻柔润色，让上下眼皮自然圆润贴合眼球
+    sm_eye = native_skin.modifiers.new(name="SmoothEyelid", type="CORRECTIVE_SMOOTH")
+    sm_eye.factor = 0.45
+    sm_eye.iterations = 4
+    sm_eye.smooth_type = "LENGTH_WEIGHTED"
+    bpy.ops.object.modifier_apply(modifier=sm_eye.name)
+
+    # 7. 分区保形减面：仅对脖子以下身体减面，头部与人脸 100% 保留高精光滑细分（彻底告别脸上低模多边形棱角！）
+    vg_body = native_skin.vertex_groups.new(name="vg_decimate_body")
+    nv_d = len(native_skin.data.vertices)
+    co_d = np.empty(nv_d * 3, dtype=np.float64)
+    native_skin.data.vertices.foreach_get("co", co_d)
+    co_d = co_d.reshape((nv_d, 3))
+    body_idx = np.where(co_d[:, 2] < 1.48)[0].tolist()
+    if body_idx:
+        vg_body.add(body_idx, 1.0, "REPLACE")
     n_polys = len(native_skin.data.polygons)
-    if n_polys > 44000:
-        dec = native_skin.modifiers.new(name="CleanDecimate", type="DECIMATE")
-        dec.ratio = 42000.0 / float(n_polys)
+    if n_polys > 55000:
+        dec = native_skin.modifiers.new(name="CleanDecimateBody", type="DECIMATE")
+        dec.ratio = 0.14  # 仅精简身体至光滑轻量，头部与五官保持 100% 原生高精曲面！
+        dec.vertex_group = vg_body.name
         bpy.ops.object.modifier_apply(modifier=dec.name)
 
     native_skin.data.polygons.foreach_set("use_smooth", [True] * len(native_skin.data.polygons))
     print(f"[FINAL NATIVE MESH] verts={len(native_skin.data.vertices)}, polys={len(native_skin.data.polygons)}", flush=True)
 
-    # 8. 为原生男性皮肤赋予温润亚洲肤色着色 + 嵌入原生眼眶精准定位的深棕亚洲眼球
+    # 8. 为原生男性皮肤赋予哑光温润亚洲肤色着色 + 嵌入原生眼眶精准定位的深棕亚洲眼球
     paint_native_asian_skin_colors(native_skin, eye_l_m, eye_r_m, is_female=False)
-    mat_skin_m = make_vcol_material("MatNativeAsianSkin_male", rough=0.48)
+    mat_skin_m = make_vcol_material("MatNativeAsianSkin_male", rough=0.68)
     native_skin.data.materials.clear()
     native_skin.data.materials.append(mat_skin_m)
 
-    # 眼球中心微调保证在原生眼眶表面自然微露、平视有神
-    eye_l_vis = eye_l_m + np.array([0.0, -0.0022, 0.0])
-    eye_r_vis = eye_r_m + np.array([0.0, -0.0022, 0.0])
-    eye_obj = create_asian_eyeball_mesh("male_eyes_shell", eye_l_vis, eye_r_vis, clean_scene, radius=0.0114)
+    # 眼球中心精准贴合刚刚雕出的杏仁形眼裂，饱满有神、平视前方！
+    eye_l_vis = eye_l_m + np.array([0.0, -0.0018, 0.0])
+    eye_r_vis = eye_r_m + np.array([0.0, -0.0018, 0.0])
+    eye_obj = create_asian_eyeball_mesh("male_eyes_shell", eye_l_vis, eye_r_vis, clean_scene, radius=0.0118)
     paint_eyeball_colors(eye_obj, eye_l_vis, eye_r_vis, scale=1.0)
     mat_eye_m = make_vcol_material("MatNativeAsianEye_male", rough=0.12)
     eye_obj.data.materials.clear()
