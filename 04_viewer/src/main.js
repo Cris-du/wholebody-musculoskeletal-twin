@@ -156,6 +156,7 @@ function createTextBadgeSprite(mainText, subText, bgHex, borderHex, textHex) {
   c.width = 256;
   c.height = 112;
   const ctx = c.getContext('2d');
+  // 圆角底框
   const r = 22;
   ctx.fillStyle = bgHex;
   ctx.strokeStyle = borderHex;
@@ -189,6 +190,7 @@ function createTextBadgeSprite(mainText, subText, bgHex, borderHex, textHex) {
 
 function createLRMarkersGroup() {
   const g = new THREE.Group();
+  // 上部（双肩/头部外侧）：看正面/人脸/颈肩/脊柱时始终在视野内
   const topL = createTextBadgeSprite('L', '身体左侧', 'rgba(14, 116, 144, 0.82)', '#38bdf8', '#7dd3fc');
   topL.position.set(0.36, 1.56, 0.0);
   topL.scale.set(0.20, 0.088, 1);
@@ -197,6 +199,7 @@ function createLRMarkersGroup() {
   topR.position.set(-0.36, 1.56, 0.0);
   topR.scale.set(0.20, 0.088, 1);
 
+  // 下部（地台左右两侧）：看骨盆/下肢/全身时一目了然
   const botL = createTextBadgeSprite('L', '左侧', 'rgba(14, 116, 144, 0.72)', '#38bdf8', '#7dd3fc');
   botL.position.set(0.42, 0.14, 0.0);
   botL.scale.set(0.18, 0.078, 1);
@@ -205,6 +208,7 @@ function createLRMarkersGroup() {
   botR.position.set(-0.42, 0.14, 0.0);
   botR.scale.set(0.18, 0.078, 1);
 
+  // 前后地台方向提示（辅助背面/侧面旋转识别）
   const frontTag = createTextBadgeSprite('前', '正面 Front', 'rgba(15, 23, 42, 0.72)', '#64748b', '#cbd5e1');
   frontTag.position.set(0.0, 0.08, 0.48);
   frontTag.scale.set(0.17, 0.074, 1);
@@ -307,21 +311,34 @@ async function loadGenderRig(gender) {
   });
   musclesGroup.add(musclesGltf.scene);
 
-  // 3. 解析真实体表+立体五官皮肤壳，缓存原始顶点用于实时体态+脸歪形变
+  // 3. 解析 MakeHuman 高精度一体化亚洲人脸与体表皮肤壳（含顶点色五官与独立水润双眼球！）
   const skinMat = new THREE.MeshPhysicalMaterial({
-    color: gender === 'female' ? 0xf2cfc0 : 0xe4bca8,
-    roughness: 0.52,
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.46,
     metalness: 0.0,
-    transparent: true,
+    transparent: skinOpacity < 0.95,
     opacity: skinOpacity,
-    depthWrite: false,
+    depthWrite: skinOpacity >= 0.95,
     side: THREE.FrontSide,
-    clearcoat: 0.14,
+    clearcoat: 0.08,
+  });
+  const eyeMat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.12,
+    metalness: 0.0,
+    transparent: skinOpacity < 0.55,
+    opacity: Math.min(1.0, skinOpacity * 1.6),
+    depthWrite: skinOpacity >= 0.55,
+    clearcoat: 0.85,
   });
   const skinMeshes = [];
   skinGltf.scene.traverse((obj) => {
     if (!obj.isMesh) return;
-    obj.material = skinMat;
+    const isEye = obj.name.toLowerCase().includes('eye');
+    obj.material = isEye ? eyeMat : skinMat;
+    obj.userData.isEye = isEye;
     const posAttr = obj.geometry.attributes.position;
     obj.userData.restArr = new Float32Array(posAttr.array);
     skinMeshes.push(obj);
@@ -350,6 +367,7 @@ async function loadGenderRig(gender) {
     musclesGroup,
     skinGroup,
     skinMat,
+    eyeMat,
     bonesList,
     muscleMap,
     skinMeshes,
@@ -492,8 +510,25 @@ function refreshAll() {
   }
   document.getElementById('visibleCountBadge').textContent = `${visibleCount} / ${TWIN_DATA.muscle_catalog.length} 块肌肉`;
 
-  // 4. 驱动真实人脸与全身皮肤外皮层（体态跟随 + 精细脸歪非对称形变！）
-  activeRig.skinMat.opacity = skinOpacity;
+  // 4. 驱动高精度 MakeHuman 亚洲人脸与全身皮肤外皮层（>=95% 切实体看脸模式并自动隐藏底层骨骼肌肉，彻底零穿模！）
+  const isSolidSkin = skinOpacity >= 0.95;
+  if (activeRig.skinMat.transparent === isSolidSkin) {
+    activeRig.skinMat.transparent = !isSolidSkin;
+    activeRig.skinMat.depthWrite = isSolidSkin;
+    activeRig.skinMat.needsUpdate = true;
+  }
+  activeRig.skinMat.opacity = isSolidSkin ? 1.0 : skinOpacity;
+  activeRig.bonesGroup.visible = !isSolidSkin && document.getElementById('chkBones').checked;
+  activeRig.musclesGroup.visible = !isSolidSkin;
+  if (activeRig.eyeMat) {
+    const isSolidEye = skinOpacity >= 0.55;
+    if (activeRig.eyeMat.transparent === isSolidEye) {
+      activeRig.eyeMat.transparent = !isSolidEye;
+      activeRig.eyeMat.depthWrite = isSolidEye;
+      activeRig.eyeMat.needsUpdate = true;
+    }
+    activeRig.eyeMat.opacity = isSolidEye ? 1.0 : Math.min(1.0, skinOpacity * 1.6);
+  }
   activeRig.skinGroup.visible = skinOpacity > 0.01;
   if (skinOpacity > 0.01) {
     const H = activeRig.height;
@@ -513,11 +548,11 @@ function refreshAll() {
         const ry = rest[i * 3 + 1];
         const rz = rest[i * 3 + 2];
 
-        // 依据顶点所在解剖高度分配对应骨骼增量，平滑变形整张外皮
+        // 整个头部+脸部+下巴（yn >= 0.855）整体平滑绑定 skull，彻底消除嘴唇处的分段撕裂折痕！
         const yn = ry / H;
         let seg = 'pelvis';
-        if (yn >= 0.89) seg = 'skull';
-        else if (yn >= 0.83) seg = 'C4';
+        if (yn >= 0.855) seg = 'skull';
+        else if (yn >= 0.81) seg = 'C4';
         else if (yn >= 0.36 && Math.abs(rx) > 0.205 * (H / 1.75)) {
           const sd = rx >= 0 ? 'left' : 'right';
           seg = yn >= 0.65 ? `humerus_${sd}` : (yn >= 0.50 ? `forearm_${sd}` : `hand_${sd}`);
@@ -530,7 +565,15 @@ function refreshAll() {
 
         const d = bone_deltas[seg] || bone_deltas.pelvis;
         _v2.set(rx, ry, rz);
-        transformPointBySeg(_v2, d, _v0);
+        // 颈头交界区（0.825~0.865）做平滑双骨骼插值过渡，零折痕！
+        if (yn >= 0.825 && yn < 0.865) {
+          const wHead = (yn - 0.825) / 0.04;
+          transformPointBySeg(_v2, bone_deltas.C4 || d, _v1);
+          transformPointBySeg(_v2, bone_deltas.skull || d, _v0);
+          _v0.lerpVectors(_v1, _v0, wHead);
+        } else {
+          transformPointBySeg(_v2, d, _v0);
+        }
 
         // 面部区精细“脸歪 / 大小脸”顶点偏移
         if (ry >= headBaseY && rz > 0.0) {
@@ -558,14 +601,15 @@ function refreshAll() {
         posAttr.setXYZ(i, _v0.x, _v0.y, _v0.z);
       }
       posAttr.needsUpdate = true;
+      sMesh.geometry.computeVertexNormals();
     }
   }
 
-  // 5. 更新临床人脸歪斜辅助线
+  // 5. 更新临床人脸歪斜辅助线（精准对齐眼眶、嘴角与下颌）
   const dSkull = bone_deltas.skull;
-  activeRig.faceGuides.position.set(...dSkull.p1);
-  activeRig.faceGuides.quaternion.copy(dSkull.dq);
   const { eyeLine, mouthLine, jawLine, s } = activeRig.faceGuides.userData;
+  activeRig.faceGuides.position.set(dSkull.p1[0], dSkull.p1[1] - 0.115 * s, dSkull.p1[2] + 0.028 * s);
+  activeRig.faceGuides.quaternion.copy(dSkull.dq);
   const setL = (line, p1, p2) => {
     const a = line.geometry.attributes.position;
     a.setXYZ(0, ...p1); a.setXYZ(1, ...p2); a.needsUpdate = true;
@@ -801,7 +845,7 @@ function getCamPreset(camKey) {
   const s = currentGender === 'female' ? 0.937 : 1.0;
   const map = {
     full:          { pos: [0.0, 0.96 * s, 3.05], target: [0.0, 0.88 * s, 0.0] },
-    face:          { pos: [0.0, 1.63 * s, 0.42], target: [0.0, 1.61 * s, 0.03] },
+    face:          { pos: [0.0, 1.63 * s, 0.56], target: [0.0, 1.61 * s, 0.03] },
     neck_shoulder: { pos: [0.16, 1.50 * s, 0.85], target: [0.0, 1.43 * s, 0.0] },
     spine:         { pos: [0.35, 1.22 * s, -1.08], target: [0.0, 1.16 * s, 0.0] },
     pelvis_legs:   { pos: [0.0, 0.54 * s, 1.68], target: [0.0, 0.48 * s, 0.0] },
@@ -830,10 +874,24 @@ function bindUI() {
     });
   });
 
-  document.querySelectorAll('.cam-btn').forEach((btn) => {
+  document.querySelectorAll('.cam-btn[data-cam]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.cam-btn').forEach((b) => b.classList.remove('active'));
+      document.querySelectorAll('.cam-btn[data-cam]').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
+      // 切到「人脸/脸歪」特写时，若当前皮肤太透明则自动拉高至 96% 实体看清清晰五官（随时可手动拉低透视肌肉）
+      if (btn.dataset.cam === 'face' && skinOpacity < 0.75) {
+        skinOpacity = 0.96;
+        const sl = document.getElementById('skinOpacity');
+        if (sl) sl.value = '96';
+        document.getElementById('skinOpacityVal').textContent = '96%';
+        refreshAll();
+      } else if (btn.dataset.cam !== 'face' && skinOpacity >= 0.95) {
+        skinOpacity = 0.28;
+        const sl = document.getElementById('skinOpacity');
+        if (sl) sl.value = '28';
+        document.getElementById('skinOpacityVal').textContent = '28%';
+        refreshAll();
+      }
       const p = getCamPreset(btn.dataset.cam);
       camLerpTarget = { pos: new THREE.Vector3(...p.pos), target: new THREE.Vector3(...p.target) };
     });
@@ -1048,8 +1106,18 @@ async function boot() {
     `Z-Anatomy 100% 全量复刻 · ${TWIN_DATA.muscle_catalog.length} 块骨骼肌 + ${Object.keys(TWIN_DATA.bones_catalog).length} 块骨骼/软骨 · 男女双模型`;
 
   bindUI();
-  const urlGender = new URLSearchParams(window.location.search).get('gender');
+  const urlParams = new URLSearchParams(window.location.search);
+  const urlGender = urlParams.get('gender');
   await switchGender(urlGender === 'female' ? 'female' : 'male');
+  if (urlParams.get('view') === 'face') {
+    skinOpacity = 0.98;
+    document.getElementById('skinOpacity').value = '98';
+    document.getElementById('skinOpacityVal').textContent = '98%';
+    const p = getCamPreset('face');
+    camera.position.set(...p.pos);
+    controls.target.set(...p.target);
+    refreshAll();
+  }
   // 默认选中一块最核心的咬肌/翼外肌展示右侧详情
   const defM = TWIN_DATA.muscle_catalog.find((m) => m.name_en.toLowerCase().includes('masseter')) || TWIN_DATA.muscle_catalog[0];
   if (defM) selectMuscle(defM.id, false);

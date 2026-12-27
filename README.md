@@ -1,4 +1,4 @@
-# 全身肌肉骨骼数字孪生工作站 (Whole-Body Musculoskeletal Digital Twin)
+﻿# 全身肌肉骨骼数字孪生工作站 (Whole-Body Musculoskeletal Digital Twin)
 
 > 一款基于 **Z-Anatomy (BodyParts3D)** + **Three.js** + **Python / OpenSim 生态** + **Windows 原生独立桌面客户端 (`pywebview`)** 的开源全身 3D 肌肉骨骼可视化与体态/拉伸分析工具。  
 > 支持 **♂ 男性 / ♀ 女性双套 100% 全量骨骼肌模型（669 块独立肌肉 + 317 块真实骨骼与软骨 + 立体人脸与体表皮肤）**，并采用 **Model-as-Code（代码化人体模型）** 架构，可直接配合 AI Agent（Antigravity / Codex / Claude Code 等）通过 JSON 参数化调节全身力线与拉伸动作。
@@ -6,6 +6,8 @@
 ![男性全身 100% 解剖数字孪生演示](docs/preview_male.png)
 
 ![女性全身 100% 解剖数字孪生演示](docs/preview_female.png)
+
+![高精度亚洲 3D 人脸与脸歪对称评估特写](docs/preview_face.png)
 
 ---
 
@@ -125,5 +127,9 @@ pyinstaller --noconfirm --clean --onedir --windowed `
 ## 开源协议与致谢 (Credits & License)
 
 - **原创代码**：采用 [MIT License](LICENSE) 开源。
-- **3D 解剖网格资产**（`04_viewer/public/models/*.glb` 与 `zanatomy_catalog.json`）：衍生自开源项目 **[Z-Anatomy](https://github.com/Z-Anatomy/Models-of-human-anatomy)** 及日本生命科学数据库 **[BodyParts3D (DBCLS)](https://lifesciencedb.jp/bp3d/)**，遵循 **[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)** 协议共享。衷心感谢 Z-Anatomy 与 BodyParts3D 团队对全球开源医学解剖社区的杰出贡献！
+- **3D 解剖与人脸网格资产**：
+  - 骨骼与全部 669 块骨骼肌（`*_bones.glb`、`*_muscles.glb`、`zanatomy_catalog.json`）衍生自开源项目 **[Z-Anatomy](https://github.com/Z-Anatomy/Models-of-human-anatomy)** 及日本生命科学数据库 **[BodyParts3D (DBCLS)](https://lifesciencedb.jp/bp3d/)**，遵循 **[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)** 协议共享。
+  - 高精度一体化男女皮肤与亚洲五官人脸网格（`male_skin.glb`、`female_skin.glb`）衍生自 **[MakeHuman](https://github.com/makehumancommunity/makehuman)**（**CC0 1.0 公共领域**）。
+  - 衷心感谢 Z-Anatomy、BodyParts3D 与 MakeHuman 社区的开源贡献！
 - 可选生物力学进阶引擎兼容 **[OpenSim](https://opensim.stanford.edu/)** 与 **[SimTK](https://simtk.org/)** 开源社区模型体系。
+
