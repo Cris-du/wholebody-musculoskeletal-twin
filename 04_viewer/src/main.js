@@ -104,9 +104,17 @@ function initScene() {
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.07;
+  controls.screenSpacePanning = true; // 允许沿当前屏幕上下左右自由平移
+  controls.panSpeed = 0.95;
   controls.target.set(0, 0.90, 0);
   controls.minDistance = 0.22;
   controls.maxDistance = 4.8;
+  controls.mouseButtons = {
+    LEFT: THREE.MOUSE.ROTATE,
+    MIDDLE: THREE.MOUSE.PAN,
+    RIGHT: THREE.MOUSE.PAN,
+  };
+  setupViewportNavigationControls(canvas);
 
   // 医学解剖三点高精度布光
   scene.add(new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 1.15));
@@ -940,7 +948,189 @@ function onPointerMove(event) {
   }
 }
 
+let isDraggingViewport = false;
+let pointerDownXY = { x: 0, y: 0 };
+let isDraggingScrollbar = false;
+
+/**
+ * 3D 画布双模平移控制系统：
+ * 1. 按住 左 Ctrl（或任意 Ctrl）+ 鼠标左键拖动 = 上下左右平移视角（松开恢复左键 3D 旋转；右键也始终支持平移）
+ * 2. 右侧竖向滚动条（头 ↔ 足）+ 底部横向滚动条（左 ↔ 右），放大任意部位后可像网页滚动条一样拉动定位，并与 3D 视角实时双向同步！
+ */
+function setupViewportNavigationControls(canvas) {
+  const hintPill = document.getElementById('navHintPill');
+  const setPanMode = (active) => {
+    if (!controls) return;
+    controls.mouseButtons.LEFT = active ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+    document.body.classList.toggle('pan-mode', active);
+    if (hintPill) {
+      hintPill.classList.toggle('pan-active', active);
+      hintPill.innerHTML = active
+        ? '🖐 <strong>平移模式已开启</strong>：按住鼠标左键上下左右拖动画布（松开 Ctrl 恢复 3D 旋转）'
+        : '左键 3D 旋转 · 滚轮缩放 · <strong>Ctrl + 左键</strong> / 右键 / 右下滚动条 上下左右平移';
+    }
+  };
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'ControlLeft' || e.key === 'Control') {
+      setPanMode(true);
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'ControlLeft' || e.key === 'Control') {
+      setPanMode(false);
+    }
+  });
+  window.addEventListener('blur', () => {
+    setPanMode(false);
+    document.body.classList.remove('pan-dragging');
+  });
+
+  canvas.addEventListener('pointerdown', (e) => {
+    pointerDownXY = { x: e.clientX, y: e.clientY };
+    isDraggingViewport = false;
+    if (e.ctrlKey) {
+      setPanMode(true);
+      document.body.classList.add('pan-dragging');
+    }
+    // 用户开始手动拖拽或平移时停止预设镜头插值动画
+    camLerpTarget = null;
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (e.buttons > 0) {
+      const dx = e.clientX - pointerDownXY.x;
+      const dy = e.clientY - pointerDownXY.y;
+      if (Math.hypot(dx, dy) > 4) isDraggingViewport = true;
+    }
+  });
+  window.addEventListener('pointerup', () => {
+    document.body.classList.remove('pan-dragging');
+  });
+
+  // 初始化右侧竖向滚动条 & 底部横向滚动条交互
+  const railY = document.getElementById('viewScrollYRail');
+  const thumbY = document.getElementById('viewScrollYThumb');
+  const railX = document.getElementById('viewScrollXRail');
+  const thumbX = document.getElementById('viewScrollXThumb');
+
+  const getYBounds = () => {
+    const H = activeRig ? activeRig.height : 1.75;
+    return { minY: 0.04, maxY: H * 0.985 };
+  };
+  const X_RANGE = 0.58; // 左右最大平移 ±58cm
+
+  const getCamRightHorizontal = () => {
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+    right.y = 0;
+    if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+    else right.normalize();
+    return right;
+  };
+
+  const applyScrollY = (frac) => {
+    const f = Math.max(0, Math.min(1, frac));
+    const { minY, maxY } = getYBounds();
+    const newY = maxY - f * (maxY - minY);
+    const dy = newY - controls.target.y;
+    camLerpTarget = null;
+    controls.target.y += dy;
+    camera.position.y += dy;
+    controls.update();
+    syncViewportScrollbars();
+  };
+
+  const applyScrollX = (frac) => {
+    const f = Math.max(0, Math.min(1, frac));
+    const desiredOffset = (f - 0.5) * 2.0 * X_RANGE;
+    const right = getCamRightHorizontal();
+    const currOffset = controls.target.x * right.x + controls.target.z * right.z;
+    const delta = desiredOffset - currOffset;
+    camLerpTarget = null;
+    controls.target.addScaledVector(right, delta);
+    camera.position.addScaledVector(right, delta);
+    controls.update();
+    syncViewportScrollbars();
+  };
+
+  const bindAxisScrollbar = (rail, thumb, isVertical, onApply) => {
+    if (!rail || !thumb) return;
+    let dragging = false;
+    let grabOffset = 0;
+
+    const fracFromClient = (clientPos, useGrabOffset) => {
+      const rect = rail.getBoundingClientRect();
+      const thumbLen = isVertical ? thumb.offsetHeight : thumb.offsetWidth;
+      const trackSpan = Math.max(1, (isVertical ? rect.height : rect.width) - thumbLen);
+      const rel = (clientPos - (isVertical ? rect.top : rect.left)) - (useGrabOffset ? grabOffset : thumbLen * 0.5);
+      return Math.max(0, Math.min(1, rel / trackSpan));
+    };
+
+    thumb.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dragging = true;
+      isDraggingScrollbar = true;
+      thumb.classList.add('dragging');
+      const tRect = thumb.getBoundingClientRect();
+      grabOffset = isVertical ? (e.clientY - tRect.top) : (e.clientX - tRect.left);
+      thumb.setPointerCapture(e.pointerId);
+    });
+    thumb.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      onApply(fracFromClient(isVertical ? e.clientY : e.clientX, true));
+    });
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      isDraggingScrollbar = false;
+      thumb.classList.remove('dragging');
+    };
+    thumb.addEventListener('pointerup', endDrag);
+    thumb.addEventListener('pointercancel', endDrag);
+
+    rail.addEventListener('pointerdown', (e) => {
+      if (e.target === thumb) return;
+      e.preventDefault();
+      onApply(fracFromClient(isVertical ? e.clientY : e.clientX, false));
+    });
+  };
+
+  bindAxisScrollbar(railY, thumbY, true, applyScrollY);
+  bindAxisScrollbar(railX, thumbX, false, applyScrollX);
+
+  window.__syncViewportScrollbars = () => {
+    if (!railY || !thumbY || !railX || !thumbX || !controls || !camera) return;
+    const { minY, maxY } = getYBounds();
+    const dist = camera.position.distanceTo(controls.target);
+    // 随缩放距离动态调整滑块比例（越放大滑块越短，与网页放大体验完全一致！）
+    const zoomRatio = Math.max(0.14, Math.min(0.68, dist / 3.4));
+
+    const rY = railY.clientHeight;
+    if (rY > 20) {
+      const hThumb = Math.max(32, Math.round(rY * zoomRatio));
+      const fracY = Math.max(0, Math.min(1, (maxY - controls.target.y) / Math.max(0.1, maxY - minY)));
+      thumbY.style.height = `${hThumb}px`;
+      thumbY.style.top = `${Math.round(fracY * (rY - hThumb))}px`;
+    }
+
+    const rX = railX.clientWidth;
+    if (rX > 20) {
+      const wThumb = Math.max(44, Math.round(rX * zoomRatio));
+      const right = getCamRightHorizontal();
+      const currOffset = controls.target.x * right.x + controls.target.z * right.z;
+      const fracX = Math.max(0, Math.min(1, 0.5 + currOffset / (2.0 * X_RANGE)));
+      thumbX.style.width = `${wThumb}px`;
+      thumbX.style.left = `${Math.round(fracX * (rX - wThumb))}px`;
+    }
+  };
+}
+
+function syncViewportScrollbars() {
+  if (window.__syncViewportScrollbars) window.__syncViewportScrollbars();
+}
+
 function onPointerClick(event) {
+  if (event.ctrlKey || isDraggingViewport) return;
   const hitId = getHitMuscleId(event);
   if (hitId) selectMuscle(hitId, false);
 }
@@ -1198,6 +1388,7 @@ function animate() {
     if (camera.position.distanceTo(camLerpTarget.pos) < 0.008) camLerpTarget = null;
   }
   controls.update();
+  if (!isDraggingScrollbar) syncViewportScrollbars();
   renderer.render(scene, camera);
 }
 

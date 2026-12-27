@@ -53,6 +53,24 @@
         </div>
         <!-- 悬停提示 -->
         <div id="hover-tooltip" class="hover-tooltip hidden"></div>
+        <!-- 3D 视口操作提示胶囊 -->
+        <div class="nav-hint-pill" id="navHintPill">左键 3D 旋转 · 滚轮缩放 · <strong>Ctrl + 左键</strong> / 右键 / 右下滚动条 上下左右平移</div>
+        <!-- 网页式右侧竖向滚动条（放大后上下拖看全身） -->
+        <div class="viewport-scrollbar v-bar" id="viewScrollYTrack" title="上下拖动平移视角（从头到脚）">
+          <span class="sb-cap">头</span>
+          <div class="sb-rail" id="viewScrollYRail">
+            <div class="sb-thumb" id="viewScrollYThumb"></div>
+          </div>
+          <span class="sb-cap">足</span>
+        </div>
+        <!-- 网页式底部横向滚动条（放大后左右拖看细节） -->
+        <div class="viewport-scrollbar h-bar" id="viewScrollXTrack" title="左右拖动平移视角">
+          <span class="sb-cap">◀</span>
+          <div class="sb-rail" id="viewScrollXRail">
+            <div class="sb-thumb" id="viewScrollXThumb"></div>
+          </div>
+          <span class="sb-cap">▶</span>
+        </div>
         <!-- 底部颜色图例 -->
         <div class="legend-card" id="legendCard">
           <div class="legend-title" id="legendTitle">肌肉长度变化（相对标准中立位 ΔL%）</div>
