@@ -76,6 +76,50 @@ def apply_target(verts: np.ndarray, target_path: Path, weight: float = 1.0) -> n
     return out
 
 
+def lower_arms_to_natural_pose(v_t: np.ndarray, target_height: float) -> np.ndarray:
+    """将 MakeHuman 默认 40° A-Pose 双臂与双腿平滑贴合至 Z-Anatomy 自然下垂并拢站姿"""
+    p = v_t.copy()
+    s = target_height / 1.75
+    for sign in (1.0, -1.0):
+        sh = np.array([sign * 0.175 * s, 1.405 * s, -0.025 * s], dtype=np.float64)
+        ax_x = p[:, 0] * sign
+        in_arm_zone = (ax_x > 0.155 * s) & (p[:, 1] > (1.30 * s - np.maximum(0.0, ax_x - 0.16 * s) * 1.65)) & (p[:, 1] > 0.72 * s)
+        if np.any(in_arm_zone):
+            t_sh = np.clip((ax_x - 0.155 * s) / (0.075 * s), 0.0, 1.0)
+            w_sh = np.where(in_arm_zone, t_sh * t_sh * (3.0 - 2.0 * t_sh), 0.0)
+            rel = p - sh
+            arm_dist = np.linalg.norm(rel, axis=1)
+            t_el = np.clip((arm_dist - 0.25 * s) / (0.10 * s), 0.0, 1.0) * w_sh
+            w_el = t_el * t_el * (3.0 - 2.0 * t_el)
+            el_center = sh + np.array([sign * 0.185 * s, -0.205 * s, 0.035 * s])
+            ang_el = np.radians(-20.0) * w_el
+            rel_el = p - el_center
+            ce, se = np.cos(ang_el), np.sin(ang_el)
+            p[:, 1] = np.where(w_el > 0, el_center[1] + rel_el[:, 1] * ce - rel_el[:, 2] * se, p[:, 1])
+            p[:, 2] = np.where(w_el > 0, el_center[2] + rel_el[:, 1] * se + rel_el[:, 2] * ce, p[:, 2])
+
+            rel2 = p - sh
+            ang_z = np.radians(-37.5 * sign) * w_sh
+            cz, sz = np.cos(ang_z), np.sin(ang_z)
+            p[:, 0] = np.where(w_sh > 0, sh[0] + rel2[:, 0] * cz - rel2[:, 1] * sz, p[:, 0])
+            p[:, 1] = np.where(w_sh > 0, sh[1] + rel2[:, 0] * sz + rel2[:, 1] * cz, p[:, 1])
+            p[:, 2] = np.where(w_sh > 0, p[:, 2] - 0.024 * s * w_sh, p[:, 2])
+
+        hip = np.array([sign * 0.095 * s, 0.89 * s, 0.0], dtype=np.float64)
+        in_leg = (p[:, 0] * sign > 0.005 * s) & (p[:, 1] < 0.86 * s)
+        if np.any(in_leg):
+            t_lg = np.clip((0.86 * s - p[:, 1]) / (0.14 * s), 0.0, 1.0)
+            w_lg = np.where(in_leg, t_lg * t_lg * (3.0 - 2.0 * t_lg), 0.0)
+            rel_l = p - hip
+            ang_l = np.radians(-4.2 * sign) * w_lg
+            cl, sl = np.cos(ang_l), np.sin(ang_l)
+            p[:, 0] = np.where(w_lg > 0, hip[0] + rel_l[:, 0] * cl - rel_l[:, 1] * sl, p[:, 0])
+            p[:, 1] = np.where(w_lg > 0, hip[1] + rel_l[:, 0] * sl + rel_l[:, 1] * cl, p[:, 1])
+
+    p[:, 1] -= float(p[:, 1].min())
+    return p
+
+
 def align_mh_to_zanatomy(verts_mh_yup: np.ndarray, eyes_mh_yup: np.ndarray, target_height: float, skull_center_three: list):
     """
     MakeHuman 原始坐标为 Y-up，单位分米(dm)，正面朝 +Z，左右居中 X=0。
@@ -122,6 +166,7 @@ def align_mh_to_zanatomy(verts_mh_yup: np.ndarray, eyes_mh_yup: np.ndarray, targ
     v_t[:, 2] = cz_h + (v_t[:, 2] - cz_h) * 1.055
     e_t[:, 0] *= 1.055
     e_t[:, 2] = cz_h + (e_t[:, 2] - cz_h) * 1.055
+    v_t = lower_arms_to_natural_pose(v_t, target_height)
 
     # 转换到 Blender Z-up：(x, y_blender = -z_three, z_blender = y_three)
     def three_to_blender(arr):
