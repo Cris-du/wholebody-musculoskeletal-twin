@@ -255,7 +255,8 @@ def solve_skeleton(profile: dict, gender: str = "male") -> Dict[str, dict]:
         clav_origin = t1["pos"] + t1["R"] @ np.array([sign * 0.018 * s, 0.006 * s, 0.105 * s])
         acromion = t1["pos"] + t1["R"] @ np.array([sign * (half_sh * 0.92), 0.015 * s + elev, 0.012 * s + prot])
         clav_mid = 0.5 * (clav_origin + acromion)
-        clav_tilt_z = -sign * math.degrees(math.atan2(elev, half_sh * 0.85))
+        # +X(左, sign=+1) 锁骨抬高需绕 +Z 正转；-X(右, sign=-1) 锁骨抬高需绕 +Z 负转
+        clav_tilt_z = sign * math.degrees(math.atan2(elev, half_sh * 0.85))
         clav_R = t1["R"] @ euler_anat(0.0, clav_tilt_z, -sign * math.degrees(math.atan2(prot, half_sh * 0.85)))
         bones[f"clavicle_{side}"] = {"pos": clav_mid, "R": clav_R, "start": clav_origin, "end": acromion}
 
@@ -264,7 +265,7 @@ def solve_skeleton(profile: dict, gender: str = "male") -> Dict[str, dict]:
         bones[f"scapula_{side}"] = {"pos": scap_pos, "R": scap_R}
 
         sh_joint = acromion + t1["R"] @ np.array([sign * 0.016 * s, -0.032 * s, 0.0])
-        hum_R = t1["R"] @ euler_anat(prot * 180.0, -sign * abd, -sign * irot)
+        hum_R = t1["R"] @ euler_anat(prot * 180.0, sign * abd, -sign * irot)
         elbow = sh_joint + hum_R @ np.array([0.0, -0.305 * s, 0.0])
         bones[f"humerus_{side}"] = {"pos": 0.5 * (sh_joint + elbow), "R": hum_R, "start": sh_joint, "end": elbow}
 
