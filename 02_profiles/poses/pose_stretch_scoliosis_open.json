@@ -1,0 +1,20 @@
+{
+  "pose_id": "stretch_scoliosis_open",
+  "display_name": "拉伸方案 2：侧弯凹侧打开（左胸伸展 + 右腰侧屈打开）",
+  "description": "针对胸段右凸、腰段左凸的双弯力线：抬高左臂向右侧微延展打开左胸凹侧，同时骨盆回正打开右侧腰方肌/腰大肌短缩链。",
+  "deltas": {
+    "thoracic_scale_to_neutral": 0.9,
+    "thoracic_overcorrect_lateral_deg": -0.7,
+    "lumbar_scale_to_neutral": 0.9,
+    "lumbar_overcorrect_lateral_deg": 0.8,
+    "shoulders": {
+      "left":  { "elevation_mm": 18.0, "abduction_deg": 42.0, "protraction_mm": -10.0 },
+      "right": { "elevation_mm": -10.0, "abduction_deg": 8.0, "protraction_mm": -10.0 }
+    },
+    "pelvis": {
+      "anterior_tilt_deg": -6.5,
+      "lateral_tilt_deg": -2.0,
+      "axial_rot_deg": -2.5
+    }
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "meta": {
+    "profile_id": "demo_scoliosis_sample_v1",
+    "version": "1.0.0",
+    "updated_at": "2026-12-27",
+    "display_name": "公开演示体态（轻度 S 型侧弯 + 头前引 + 轻度下颌偏斜示例）",
+    "source_imaging": [],
+    "clinical_notes": "本文件为开源仓库自带的虚构演示体态参数，用于开箱体验 3D 全身肌肉红蓝伸缩可视化与拉伸对比。请复制为 02_profiles/my_body.json 后按个人实际情况调整（my_body.json 已在 .gitignore 中排除，防止私人数据误传）。"
+  },
+  "anthropometry": {
+    "height_cm": 175.0,
+    "weight_kg": 68.0,
+    "shoulder_width_cm": 43.0,
+    "pelvis_width_cm": 30.0
+  },
+  "face_and_jaw": {
+    "cranial_roll_deg": 2.0,
+    "cranial_yaw_deg": -2.0,
+    "cranial_pitch_deg": -4.0,
+    "head_forward_shift_mm": 14.0,
+    "mandible_shift_x_mm": -2.5,
+    "mandible_shift_z_mm": -1.0,
+    "mandible_roll_deg": 2.0,
+    "mandible_yaw_deg": -2.0,
+    "jaw_open_deg": 0.0,
+    "masseter_volume_left": 0.95,
+    "masseter_volume_right": 1.14,
+    "cheek_asymmetry_mm": -2.0,
+    "eye_roll_deg": 1.5,
+    "mouth_roll_deg": 2.0,
+    "nose_deviation_deg": -1.2
+  },
+  "cervical": {
+    "C1": { "lateral_bend_deg": -1.2, "flexion_deg": -3.5, "axial_rot_deg": 1.8 },
+    "C2": { "lateral_bend_deg": -0.8, "flexion_deg": -1.5, "axial_rot_deg": 1.2 },
+    "C3": { "lateral_bend_deg": 0.2,  "flexion_deg": 0.5,  "axial_rot_deg": 0.4 },
+    "C4": { "lateral_bend_deg": 0.6,  "flexion_deg": 1.2,  "axial_rot_deg": -0.4 },
+    "C5": { "lateral_bend_deg": 0.6,  "flexion_deg": 1.4,  "axial_rot_deg": -0.8 },
+    "C6": { "lateral_bend_deg": 0.4,  "flexion_deg": 1.2,  "axial_rot_deg": -0.6 },
+    "C7": { "lateral_bend_deg": 0.0,  "flexion_deg": 0.8,  "axial_rot_deg": -0.4 }
+  },
+  "thoracic": {
+    "T1":  { "lateral_bend_deg": -0.8, "flexion_deg": 1.6, "axial_rot_deg": -0.5 },
+    "T2":  { "lateral_bend_deg": -1.1, "flexion_deg": 2.2, "axial_rot_deg": -1.0 },
+    "T3":  { "lateral_bend_deg": -1.1, "flexion_deg": 2.6, "axial_rot_deg": -1.5 },
+    "T4":  { "lateral_bend_deg": -0.7, "flexion_deg": 2.8, "axial_rot_deg": -2.0 },
+    "T5":  { "lateral_bend_deg": 0.3,  "flexion_deg": 3.0, "axial_rot_deg": -2.4 },
+    "T6":  { "lateral_bend_deg": 1.0,  "flexion_deg": 2.8, "axial_rot_deg": -2.6 },
+    "T7":  { "lateral_bend_deg": 1.2,  "flexion_deg": 2.4, "axial_rot_deg": -2.0 },
+    "T8":  { "lateral_bend_deg": 1.1,  "flexion_deg": 2.0, "axial_rot_deg": -1.4 },
+    "T9":  { "lateral_bend_deg": 0.7,  "flexion_deg": 1.5, "axial_rot_deg": -0.8 },
+    "T10": { "lateral_bend_deg": 0.3,  "flexion_deg": 1.0, "axial_rot_deg": -0.2 },
+    "T11": { "lateral_bend_deg": -0.3, "flexion_deg": 0.6, "axial_rot_deg": 0.4 },
+    "T12": { "lateral_bend_deg": -0.7, "flexion_deg": 0.2, "axial_rot_deg": 0.8 }
+  },
+  "lumbar": {
+    "L1": { "lateral_bend_deg": -0.9, "flexion_deg": -2.4, "axial_rot_deg": 1.2 },
+    "L2": { "lateral_bend_deg": -0.4, "flexion_deg": -4.2, "axial_rot_deg": 1.5 },
+    "L3": { "lateral_bend_deg": 0.6,  "flexion_deg": -6.0, "axial_rot_deg": 1.2 },
+    "L4": { "lateral_bend_deg": 0.9,  "flexion_deg": -7.8, "axial_rot_deg": 0.6 },
+    "L5": { "lateral_bend_deg": 0.4,  "flexion_deg": -9.0, "axial_rot_deg": 0.3 }
+  },
+  "shoulders": {
+    "left":  { "elevation_mm": -6.0, "protraction_mm": 12.0, "internal_rot_deg": 10.0, "winging_deg": 4.0, "abduction_deg": 4.0 },
+    "right": { "elevation_mm": 7.0,  "protraction_mm": 14.0, "internal_rot_deg": 13.0, "winging_deg": 5.5, "abduction_deg": 5.0 }
+  },
+  "pelvis": {
+    "anterior_tilt_deg": 7.5,
+    "lateral_tilt_deg": 1.8,
+    "axial_rot_deg": 2.5,
+    "lateral_shift_mm": 3.0
+  },
+  "lower_limbs": {
+    "left":  { "leg_length_diff_mm": 3.0, "hip_flex_deg": 4.0, "hip_add_deg": 1.5, "hip_rot_deg": 4.5, "knee_varus_deg": 2.2, "knee_flex_deg": -1.0, "ankle_eversion_deg": 3.0 },
+    "right": { "leg_length_diff_mm": 0.0, "hip_flex_deg": 3.0, "hip_add_deg": -1.4, "hip_rot_deg": 6.0, "knee_varus_deg": 2.0, "knee_flex_deg": -0.8, "ankle_eversion_deg": 4.0 }
+  }
+}

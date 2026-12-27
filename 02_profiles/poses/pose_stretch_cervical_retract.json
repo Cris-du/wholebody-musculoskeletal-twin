@@ -1,0 +1,20 @@
+{
+  "pose_id": "stretch_cervical_retract",
+  "display_name": "拉伸方案 1：颈椎回缩延展 + 斜角肌/胸锁乳突肌放松",
+  "description": "收下巴轴向延展颈椎、恢复正常颈前凸、下拉沉肩打开上斜方肌与胸小肌，测试头前引短缩肌群的拉长效果。",
+  "deltas": {
+    "face_and_jaw": {
+      "head_forward_shift_mm": -20.0,
+      "cranial_pitch_deg": 4.5,
+      "cranial_roll_deg": 2.0,
+      "mandible_shift_x_mm": 1.6,
+      "mandible_roll_deg": 1.4
+    },
+    "cervical_scale_to_neutral": 0.85,
+    "cervical_lordosis_add_deg": -2.2,
+    "shoulders": {
+      "left":  { "elevation_mm": -4.0, "protraction_mm": -14.0, "internal_rot_deg": -10.0 },
+      "right": { "elevation_mm": -12.0, "protraction_mm": -16.0, "internal_rot_deg": -13.0 }
+    }
+  }
+}

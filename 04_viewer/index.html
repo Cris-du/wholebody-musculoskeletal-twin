@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>全身 100% 完整肌肉骨骼数字孪生 · 男女双模型 3D 工作站</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- 顶部栏 -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot"></span>
+        <div>
+          <div class="brand-title">全身 100% 解剖数字孪生工作站</div>
+          <div class="brand-sub" id="profileMetaText">正在初始化全量 669 肌束解剖引擎...</div>
+        </div>
+      </div>
+
+      <!-- 男女双模型切换器 -->
+      <div class="gender-switch">
+        <button class="gender-btn active" data-gender="male">♂ 男性全身模型</button>
+        <button class="gender-btn" data-gender="female">♀ 女性全身模型</button>
+      </div>
+
+      <div class="camera-presets">
+        <button class="cam-btn active" data-cam="full">全身</button>
+        <button class="cam-btn" data-cam="face">人脸/脸歪</button>
+        <button class="cam-btn" data-cam="neck_shoulder">颈肩背</button>
+        <button class="cam-btn" data-cam="spine">胸腰脊柱</button>
+        <button class="cam-btn" data-cam="pelvis_legs">骨盆下肢</button>
+        <button class="cam-btn" data-cam="back">背面</button>
+        <button id="btnSpineXrayMode" class="cam-btn" style="border-color:#22d3ee;color:#67e8f9;font-weight:700;">🦴 透视看脊柱</button>
+      </div>
+
+      <div class="top-actions" style="display:flex;gap:6px;align-items:center;">
+        <button id="btnReloadData" class="cam-btn" title="AI 调完参数后点此立刻加载最新模型">🔄 刷新模型</button>
+        <button id="btnShowXray" class="accent-btn">对照我的 X 光片</button>
+      </div>
+    </header>
+
+    <!-- 主体 3D 画布 + 左右悬浮面板 -->
+    <main class="workspace">
+      <div id="canvas-wrap">
+        <canvas id="three-canvas"></canvas>
+        <!-- 加载遮罩 -->
+        <div id="loadingOverlay" class="loading-overlay">
+          <div class="loader-box">
+            <div class="spinner"></div>
+            <div id="loadingText">正在加载 Z-Anatomy 100% 全量解剖模型（669 块骨骼肌 + 全套骨骼 + 人脸皮肤）...</div>
+          </div>
+        </div>
+        <!-- 悬停提示 -->
+        <div id="hover-tooltip" class="hover-tooltip hidden"></div>
+        <!-- 底部颜色图例 -->
+        <div class="legend-card" id="legendCard">
+          <div class="legend-title" id="legendTitle">肌肉长度变化（相对标准中立位 ΔL%）</div>
+          <div class="legend-bar" id="legendBar"></div>
+          <div class="legend-labels" id="legendLabels">
+            <span>-10% 显著缩短（紧）</span>
+            <span>0% 中立</span>
+            <span>+10% 显著拉长（弱）</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 左侧控制与全量肌肉检索榜单 -->
+      <aside class="panel panel-left">
+        <section class="panel-sec">
+          <div class="sec-title">
+            <span>三层透视与显隐</span>
+            <span class="mini-stat" id="visibleCountBadge">669 / 669 块肌肉</span>
+          </div>
+          <div class="slider-row">
+            <label>真实人脸与皮肤透明度 <strong id="skinOpacityVal">28%</strong></label>
+            <input type="range" id="skinOpacity" min="0" max="100" value="28" />
+          </div>
+          <div class="slider-row">
+            <label>肌肉整体透明度（调低可透视脊柱骨骼） <strong id="muscleOpacityVal">100%</strong></label>
+            <input type="range" id="muscleOpacity" min="0" max="100" value="100" />
+          </div>
+          <div class="toggle-grid">
+            <label class="chk"><input type="checkbox" id="chkBones" checked /> 骨骼与椎间盘</label>
+            <label class="chk"><input type="checkbox" id="chkFaceGuides" checked /> 人脸歪斜辅助线</label>
+            <label class="chk"><input type="checkbox" id="chkSup" checked /> 表层肌肉</label>
+            <label class="chk"><input type="checkbox" id="chkMid" checked /> 中层肌肉</label>
+            <label class="chk"><input type="checkbox" id="chkDeep" checked /> 深层肌肉</label>
+            <label class="chk"><input type="checkbox" id="chkWireSpine" /> 脊柱中轴线</label>
+            <label class="chk"><input type="checkbox" id="chkLRMarkers" checked /> L/R 左右方位标</label>
+          </div>
+        </section>
+
+        <section class="panel-sec">
+          <div class="sec-title">着色分析模式</div>
+          <div class="seg-control">
+            <button class="seg-btn active" data-mode="length">红缩 / 蓝拉（结构长度）</button>
+            <button class="seg-btn" data-mode="tension">重力代偿紧张度</button>
+          </div>
+        </section>
+
+        <section class="panel-sec">
+          <div class="sec-title">全量 669 块肌肉检索与分区筛选</div>
+          <input type="text" id="muscleSearchInput" class="search-input" placeholder="搜中/英文肌名：如 咬肌、多裂肌、腰方肌、踇展肌..." />
+          <div class="region-chips">
+            <button class="chip active" data-region="all">全身</button>
+            <button class="chip" data-region="face_jaw">面部/脸歪</button>
+            <button class="chip" data-region="neck">颈部</button>
+            <button class="chip" data-region="shoulder_arm">肩臂手</button>
+            <button class="chip" data-region="spine_core">脊柱核心</button>
+            <button class="chip" data-region="pelvis_hip">骨盆髋</button>
+            <button class="chip" data-region="legs_feet">下肢足</button>
+          </div>
+        </section>
+
+        <section class="panel-sec list-sec">
+          <div class="list-tabs">
+            <button class="tab-btn active" data-tab="short">🔴 紧缩排行</button>
+            <button class="tab-btn" data-tab="long">🔵 拉长排行</button>
+            <button class="tab-btn" data-tab="asym">⚖️ 左右不对称</button>
+          </div>
+          <div id="muscleList" class="muscle-list"></div>
+        </section>
+      </aside>
+
+      <!-- 右侧肌肉详情、剥皮工具与面部/体态指标卡片 -->
+      <aside class="panel panel-right">
+        <section class="panel-sec">
+          <div class="sec-title">人脸与全身关键失衡摘要</div>
+          <div id="bodySummaryGrid" class="summary-grid"></div>
+        </section>
+
+        <section class="panel-sec detail-sec">
+          <div class="sec-title">
+            <span>选中肌肉详情（支持逐块剥皮）</span>
+            <button id="btnRestoreHidden" class="mini-btn hidden">恢复隐藏 (0)</button>
+          </div>
+          <div id="muscleDetailEmpty" class="empty-hint">
+            在 3D 人体上点击任意一块肌肉（全 669 块皆可点选），或在左侧搜索/榜单选择，即可查看它是<strong>缩短紧张</strong>还是<strong>拉长放松</strong>，并可逐块隐藏外层看深层。
+          </div>
+          <div id="muscleDetailCard" class="detail-card hidden">
+            <div class="detail-head">
+              <div>
+                <div class="detail-zh" id="dNameZh">-</div>
+                <div class="detail-en" id="dNameEn">-</div>
+              </div>
+              <span class="badge" id="dRegionBadge">-</span>
+            </div>
+            <div class="peel-actions">
+              <button id="btnHideSelected" class="peel-btn">隐藏此肌肉（剥层）</button>
+              <button id="btnIsolateSelected" class="peel-btn">孤立只看此肌</button>
+            </div>
+            <div class="status-pill" id="dStatusPill">-</div>
+            <div class="metrics-grid">
+              <div class="metric-box">
+                <div class="m-label">长度变化 ΔL%</div>
+                <div class="m-val" id="dDeltaPct">-</div>
+              </div>
+              <div class="metric-box">
+                <div class="m-label">静力紧张度</div>
+                <div class="m-val" id="dTension">-</div>
+              </div>
+              <div class="metric-box">
+                <div class="m-label">当前 / 中立长度</div>
+                <div class="m-val-sm" id="dLengthMm">-</div>
+              </div>
+            </div>
+            <div class="lr-compare">
+              <div class="lr-title">左右对称对比</div>
+              <div class="lr-row">
+                <span>左侧</span>
+                <div class="lr-track"><div class="lr-fill" id="lrBarLeft"></div></div>
+                <strong id="lrValLeft">-</strong>
+              </div>
+              <div class="lr-row">
+                <span>右侧</span>
+                <div class="lr-track"><div class="lr-fill" id="lrBarRight"></div></div>
+                <strong id="lrValRight">-</strong>
+              </div>
+            </div>
+            <div class="detail-desc" id="dDesc">-</div>
+          </div>
+        </section>
+
+        <section class="panel-sec">
+          <div class="sec-title">怎么让 AI 帮你微调模型？</div>
+          <div class="agent-tip">
+            在对话里发照片或直接说体感（支持 Antigravity / Codex）：<br/>
+            <em>“把下颌偏斜再调大 2mm、左肩抬高一点、新增一套右侧腰方肌拉伸方案”</em><br/>
+            Agent 更新 <code>my_body.json</code> 并运行 <code>build_twin.py</code> 后，刷新本页男女模型同步生效。<br/>
+            <span style="opacity:0.7">解剖网格来源：Z-Anatomy / BodyParts3D (CC BY-SA 4.0)</span>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <!-- 底部姿态与拉伸模拟滑块栏 -->
+    <footer class="bottom-bar">
+      <div class="pose-select-wrap">
+        <span class="pose-label">对比/拉伸目标姿态：</span>
+        <select id="targetPoseSelect"></select>
+      </div>
+      <div class="morph-wrap">
+        <span class="morph-end" id="morphFromLabel">我的当前体态</span>
+        <input type="range" id="morphSlider" min="0" max="100" value="0" />
+        <span class="morph-end" id="morphToLabel">目标姿态</span>
+        <strong class="morph-pct" id="morphPctVal">0%</strong>
+      </div>
+      <div class="pose-note" id="poseNoteText">拖动滑块，实时观察全部 669 块骨骼肌的红蓝伸缩变化。</div>
+    </footer>
+  </div>
+
+  <!-- X光片叠合核对弹窗 -->
+  <div id="xrayModal" class="modal hidden">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-box">
+      <div class="modal-head">
+        <div>3D 骨架叠合你本人的 4 联 X 光片校验图（青线 = 3D 拟合轴线，红/橙线 = 下颌/锁骨/骨盆/下肢轴）</div>
+        <button id="btnCloseModal" class="close-btn">✕ 关闭</button>
+      </div>
+      <div class="modal-body">
+        <img src="/data/xray_alignment_check.png" alt="X光叠合校验图" />
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

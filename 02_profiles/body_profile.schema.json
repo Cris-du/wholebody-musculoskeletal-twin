@@ -1,0 +1,56 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "WholeBodyDigitalTwinProfile",
+  "description": "全身从足底到颅颌面与人脸的统一生物力学及形态参数档案（单位：deg / mm / cm）",
+  "type": "object",
+  "required": ["meta", "anthropometry", "face_and_jaw", "cervical", "thoracic", "lumbar", "shoulders", "pelvis", "lower_limbs"],
+  "properties": {
+    "meta": {
+      "type": "object",
+      "properties": {
+        "profile_id": { "type": "string" },
+        "version": { "type": "string" },
+        "updated_at": { "type": "string" },
+        "source_imaging": { "type": "array", "items": { "type": "string" } },
+        "clinical_notes": { "type": "string" }
+      }
+    },
+    "anthropometry": {
+      "type": "object",
+      "properties": {
+        "height_cm": { "type": "number", "minimum": 130, "maximum": 220 },
+        "weight_kg": { "type": "number", "minimum": 35, "maximum": 160 },
+        "shoulder_width_cm": { "type": "number", "minimum": 30, "maximum": 60 },
+        "pelvis_width_cm": { "type": "number", "minimum": 20, "maximum": 45 }
+      }
+    },
+    "face_and_jaw": {
+      "type": "object",
+      "properties": {
+        "cranial_roll_deg": { "type": "number", "minimum": -20, "maximum": 20 },
+        "cranial_yaw_deg": { "type": "number", "minimum": -25, "maximum": 25 },
+        "cranial_pitch_deg": { "type": "number", "minimum": -25, "maximum": 25 },
+        "mandible_shift_x_mm": { "type": "number", "minimum": -15, "maximum": 15 },
+        "mandible_shift_z_mm": { "type": "number", "minimum": -15, "maximum": 15 },
+        "mandible_roll_deg": { "type": "number", "minimum": -15, "maximum": 15 },
+        "mandible_yaw_deg": { "type": "number", "minimum": -15, "maximum": 15 },
+        "jaw_open_deg": { "type": "number", "minimum": 0, "maximum": 40 },
+        "masseter_volume_left": { "type": "number", "minimum": 0.6, "maximum": 1.6 },
+        "masseter_volume_right": { "type": "number", "minimum": 0.6, "maximum": 1.6 },
+        "cheek_asymmetry_mm": { "type": "number", "minimum": -10, "maximum": 10 },
+        "eye_roll_deg": { "type": "number", "minimum": -10, "maximum": 10 },
+        "mouth_roll_deg": { "type": "number", "minimum": -12, "maximum": 12 },
+        "nose_deviation_deg": { "type": "number", "minimum": -12, "maximum": 12 }
+      }
+    },
+    "pelvis": {
+      "type": "object",
+      "properties": {
+        "anterior_tilt_deg": { "type": "number", "minimum": -25, "maximum": 35 },
+        "lateral_tilt_deg": { "type": "number", "minimum": -15, "maximum": 15 },
+        "axial_rot_deg": { "type": "number", "minimum": -25, "maximum": 25 },
+        "lateral_shift_mm": { "type": "number", "minimum": -40, "maximum": 40 }
+      }
+    }
+  }
+}

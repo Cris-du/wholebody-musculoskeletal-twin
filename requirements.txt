@@ -1,0 +1,7 @@
+numpy>=1.24.0
+pillow>=10.0.0
+pywebview>=5.0.0
+# 可选（用于打包独立 Windows .exe 桌面程序）：
+# pyinstaller>=6.0.0
+# 可选（用于接入 OpenSim 4.5 动力学求解）：
+# conda install -c opensim-org -c conda-forge opensim
