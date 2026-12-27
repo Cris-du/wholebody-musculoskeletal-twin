@@ -565,6 +565,81 @@ function refreshAll() {
     const volL = face_and_jaw.masseter_volume_left || 1.0;
     const volR = face_and_jaw.masseter_volume_right || 1.0;
 
+    const sScale = H / 1.75;
+    const smooth01 = (t) => { const c = Math.max(0, Math.min(1, t)); return c * c * (3 - 2 * c); };
+    // 躯干中轴连续 LBS 节点表（从骨盆到颅骨 C1 连续平滑插值，彻底消灭任何横切阶梯/背部翅膀断层！）
+    const spineStops = [
+      [0.48, bone_deltas.pelvis],
+      [0.56, bone_deltas.L3 || bone_deltas.pelvis],
+      [0.64, bone_deltas.T10 || bone_deltas.pelvis],
+      [0.73, bone_deltas.T5 || bone_deltas.pelvis],
+      [0.805, bone_deltas.T1 || bone_deltas.T5 || bone_deltas.pelvis],
+      [0.855, bone_deltas.C4 || bone_deltas.T1 || bone_deltas.pelvis],
+      [0.895, bone_deltas.skull || bone_deltas.C4 || bone_deltas.pelvis],
+    ];
+    const _vArm = new THREE.Vector3();
+    const _vLeg = new THREE.Vector3();
+    const _vTmpA = new THREE.Vector3();
+    const _vTmpB = new THREE.Vector3();
+
+    const evalSpinePos = (pt, yn, out) => {
+      if (yn <= spineStops[0][0]) return transformPointBySeg(pt, spineStops[0][1], out);
+      const last = spineStops.length - 1;
+      if (yn >= spineStops[last][0]) return transformPointBySeg(pt, spineStops[last][1], out);
+      for (let k = 0; k < last; k++) {
+        const y0 = spineStops[k][0], y1 = spineStops[k + 1][0];
+        if (yn >= y0 && yn <= y1) {
+          const w = smooth01((yn - y0) / (y1 - y0));
+          transformPointBySeg(pt, spineStops[k][1], _vTmpA);
+          transformPointBySeg(pt, spineStops[k + 1][1], _vTmpB);
+          return out.lerpVectors(_vTmpA, _vTmpB, w);
+        }
+      }
+      return transformPointBySeg(pt, spineStops[0][1], out);
+    };
+
+    const evalArmPos = (pt, yn, sd, out) => {
+      const dHum = bone_deltas[`humerus_${sd}`] || bone_deltas.T1;
+      const dFa  = bone_deltas[`forearm_${sd}`] || dHum;
+      const dHd  = bone_deltas[`hand_${sd}`] || dFa;
+      if (yn >= 0.65) return transformPointBySeg(pt, dHum, out);
+      if (yn >= 0.59) {
+        const w = smooth01((0.65 - yn) / 0.06);
+        transformPointBySeg(pt, dHum, _vTmpA);
+        transformPointBySeg(pt, dFa, _vTmpB);
+        return out.lerpVectors(_vTmpA, _vTmpB, w);
+      }
+      if (yn >= 0.50) return transformPointBySeg(pt, dFa, out);
+      if (yn >= 0.45) {
+        const w = smooth01((0.50 - yn) / 0.05);
+        transformPointBySeg(pt, dFa, _vTmpA);
+        transformPointBySeg(pt, dHd, _vTmpB);
+        return out.lerpVectors(_vTmpA, _vTmpB, w);
+      }
+      return transformPointBySeg(pt, dHd, out);
+    };
+
+    const evalLegPos = (pt, yn, sd, out) => {
+      const dPel = bone_deltas.pelvis;
+      const dFem = bone_deltas[`femur_${sd}`] || dPel;
+      const dTib = bone_deltas[`tibia_${sd}`] || dFem;
+      if (yn >= 0.50) return transformPointBySeg(pt, dPel, out);
+      if (yn >= 0.44) {
+        const w = smooth01((0.50 - yn) / 0.06);
+        transformPointBySeg(pt, dPel, _vTmpA);
+        transformPointBySeg(pt, dFem, _vTmpB);
+        return out.lerpVectors(_vTmpA, _vTmpB, w);
+      }
+      if (yn >= 0.30) return transformPointBySeg(pt, dFem, out);
+      if (yn >= 0.24) {
+        const w = smooth01((0.30 - yn) / 0.06);
+        transformPointBySeg(pt, dFem, _vTmpA);
+        transformPointBySeg(pt, dTib, _vTmpB);
+        return out.lerpVectors(_vTmpA, _vTmpB, w);
+      }
+      return transformPointBySeg(pt, dTib, out);
+    };
+
     for (const sMesh of activeRig.skinMeshes) {
       const posAttr = sMesh.geometry.attributes.position;
       const rest = sMesh.userData.restArr;
@@ -572,32 +647,36 @@ function refreshAll() {
         const rx = rest[i * 3];
         const ry = rest[i * 3 + 1];
         const rz = rest[i * 3 + 2];
-
-        // 整个头部+脸部+下巴（yn >= 0.855）整体平滑绑定 skull，彻底消除嘴唇处的分段撕裂折痕！
         const yn = ry / H;
-        let seg = 'pelvis';
-        if (yn >= 0.855) seg = 'skull';
-        else if (yn >= 0.81) seg = 'C4';
-        else if (yn >= 0.36 && Math.abs(rx) > 0.205 * (H / 1.75)) {
-          const sd = rx >= 0 ? 'left' : 'right';
-          seg = yn >= 0.65 ? `humerus_${sd}` : (yn >= 0.50 ? `forearm_${sd}` : `hand_${sd}`);
-        } else if (yn >= 0.72) seg = 'T5';
-        else if (yn >= 0.63) seg = 'T10';
-        else if (yn >= 0.56) seg = 'L3';
-        else if (yn >= 0.49) seg = 'pelvis';
-        else if (yn >= 0.27) seg = rx >= 0 ? 'femur_left' : 'femur_right';
-        else seg = rx >= 0 ? 'tibia_left' : 'tibia_right';
-
-        const d = bone_deltas[seg] || bone_deltas.pelvis;
         _v2.set(rx, ry, rz);
-        // 颈头交界区（0.825~0.865）做平滑双骨骼插值过渡，零折痕！
-        if (yn >= 0.825 && yn < 0.865) {
-          const wHead = (yn - 0.825) / 0.04;
-          transformPointBySeg(_v2, bone_deltas.C4 || d, _v1);
-          transformPointBySeg(_v2, bone_deltas.skull || d, _v0);
-          _v0.lerpVectors(_v1, _v0, wHead);
+
+        if (yn < 0.48 && Math.abs(rx) <= 0.20 * sScale) {
+          // 双下肢（含骨盆->大腿->小腿平滑过渡，以及左右股骨跨中线柔和混合）
+          const sd = rx >= 0 ? 'left' : 'right';
+          evalLegPos(_v2, yn, sd, _v0);
         } else {
-          transformPointBySeg(_v2, d, _v0);
+          // 连续脊柱主干（零横切阶梯！）
+          evalSpinePos(_v2, yn, _v0);
+
+          // 手臂区域平滑混合（在腋下 |rx| ∈ [0.165s, 0.225s] 做光滑渐变，彻底消灭腋下竖直断层！）
+          const ax = Math.abs(rx);
+          if (yn >= 0.34 && yn <= 0.84 && ax > 0.165 * sScale) {
+            const sd = rx >= 0 ? 'left' : 'right';
+            const wX = smooth01((ax - 0.165 * sScale) / (0.060 * sScale));
+            const wTop = smooth01((0.84 - yn) / 0.06);
+            const wBot = smooth01((yn - 0.34) / 0.05);
+            const wArm = wX * wTop * wBot;
+            if (wArm > 0.001) {
+              evalArmPos(_v2, yn, sd, _vArm);
+              _v0.lerp(_vArm, wArm);
+            }
+          }
+          // 骨盆以下过渡到双腿
+          if (yn < 0.50 && yn >= 0.44 && ax <= 0.20 * sScale) {
+            const sd = rx >= 0 ? 'left' : 'right';
+            evalLegPos(_v2, yn, sd, _vLeg);
+            _v0.lerp(_vLeg, smooth01((0.50 - yn) / 0.06));
+          }
         }
 
         // 面部区精细“脸歪 / 大小脸”顶点偏移
@@ -1133,7 +1212,20 @@ async function boot() {
   bindUI();
   const urlParams = new URLSearchParams(window.location.search);
   const urlGender = urlParams.get('gender');
+  if (urlParams.has('skin')) {
+    const sv = Math.max(0, Math.min(100, Number(urlParams.get('skin')) || 0));
+    skinOpacity = sv / 100;
+    const skEl = document.getElementById('skinOpacitySlider');
+    const skLbl = document.getElementById('skinOpacityVal');
+    if (skEl) skEl.value = String(sv);
+    if (skLbl) skLbl.textContent = `${sv}%`;
+  }
   await switchGender(urlGender === 'female' ? 'female' : 'male');
+  if (urlParams.get('cam') === 'back') {
+    camera.position.set(0.0, 1.38, -1.25);
+    controls.target.set(0.0, 1.34, 0.0);
+    controls.update();
+  }
   if (urlParams.get('view') === 'face') {
     skinOpacity = 0.98;
     document.getElementById('skinOpacity').value = '98';
