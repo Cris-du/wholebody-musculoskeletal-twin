@@ -20,8 +20,6 @@
 !05_outputs/overlay_checks/.gitkeep
 05_outputs/reports/*
 !05_outputs/reports/.gitkeep
-04_viewer/public/data/xray_alignment_check.png
-04_viewer/dist/data/xray_alignment_check.png
 
 # 运行时环境、大型原始 .blend 与打包产物
 _runtime/conda_*/
@@ -44,3 +42,10 @@ __pycache__/
 .DS_Store
 Thumbs.db
 *.lnk
+
+*.png
+*.dcm
+*.log
+_runtime/assets/opencap/
+*.osim
+*.mot

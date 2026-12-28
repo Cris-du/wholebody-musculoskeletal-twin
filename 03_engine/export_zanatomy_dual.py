@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
 """
 无头 Blender 全量解剖提取与男女双模型导出引擎 (Z-Anatomy -> GLB + Catalog)
-1. 从 Z-Anatomy Startup.blend 提取 100% 全部真实医学 3D 骨骼(277+)、关节椎间盘、全部 669 块骨骼肌与真实体表皮肤壳；
+1. 从 Z-Anatomy Startup.blend 提取 100% 全部真实医学 3D 骨骼(277+)、关节椎间盘、669 件肌肉及附属结构；
 2. 自动检测并规范化朝向与比例（脚底 Z=0，中线 X=0，正面朝 -Y -> glTF 后自动为 Three.js +Z，左侧 .l 在 +X）；
 3. 智能高质量减面（保持全部解剖精细纹理，同时确保浏览器 60 FPS 流畅加载与交互）；
 4. 用 PCA 沿每块肌肉真实纤维主轴提取起止锚点，导出 zanatomy_catalog.json 供生物力学引擎精确计算全部 669 块肌肉 ΔL%；
 5. 一次性生成两套完整模型：
-   - ♂ 男性全套：male_bones.glb / male_muscles.glb / male_skin.glb
+   - ♂ 男性全套：male_bones.glb / male_muscles.glb
    - ♀ 女性全套（解剖二态性连续空间形变：宽骨盆/大Q角/窄肩收腰/柔和颅面/纤细四肢）：
-     female_bones.glb / female_muscles.glb / female_skin.glb
+     female_bones.glb / female_muscles.glb
 """
 
 import json
@@ -24,16 +24,15 @@ import numpy as np
 from mathutils import Vector
 
 # 允许导入同目录的中文解剖翻译字典
-ENGINE_DIR = Path(__file__).resolve().parent
-ROOT_DIR = ENGINE_DIR.parent
+ENGINE_DIR = Path(__file__).resolve().parent.parent / "03_engine"
 if str(ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(ENGINE_DIR))
 
 from anatomy_zh_dict import classify_region_and_layer, parse_side, translate_muscle_name
 
-OUT_MODELS_DIR = ROOT_DIR / "04_viewer" / "public" / "models"
-OUT_DIST_MODELS_DIR = ROOT_DIR / "04_viewer" / "dist" / "models"
-CATALOG_PATH = ROOT_DIR / "_runtime" / "assets" / "z_anatomy" / "zanatomy_catalog.json"
+OUT_MODELS_DIR = Path(__file__).resolve().parent.parent / "04_viewer" / "public" / "models"
+OUT_DIST_MODELS_DIR = Path(__file__).resolve().parent.parent / "04_viewer" / "dist" / "models"
+CATALOG_PATH = Path(__file__).resolve().parent.parent / "_runtime" / "assets" / "z_anatomy" / "zanatomy_catalog.json"
 
 LABEL_SUFFIXES = ("-txt", ".t", ".j", ".g", ".s")
 
@@ -424,7 +423,6 @@ def main():
     skel_col = find_collection("1: Skeletal")
     joint_col = find_collection("3: Joints")
     musc_col = find_collection("4: Muscular")
-    reg_col = find_collection("9: Regions")
 
     skel_src = [o for o in skel_col.all_objects if is_real_mesh(o)]
     # 从关节集合中提取椎间盘和肋软骨一起放进骨骼可视化
@@ -433,9 +431,8 @@ def main():
         if is_real_mesh(o) and any(k in o.name.lower() for k in ("intervertebral disc", "costal cartilage", "pubic symphysis", "meniscus", "articular disc"))
     ]
     musc_src = [o for o in musc_col.all_objects if is_real_mesh(o)]
-    skin_src = [o for o in reg_col.all_objects if is_real_mesh(o)]
 
-    print(f"[SOURCE] bones={len(skel_src)}, discs/cartilage={len(disc_src)}, muscles={len(musc_src)}, skin_regions={len(skin_src)}")
+    print(f"[SOURCE] bones={len(skel_src)}, discs/cartilage={len(disc_src)}, muscles={len(musc_src)}")
 
     norm = compute_skeleton_normalization(skel_src)
     depsgraph = bpy.context.evaluated_depsgraph_get()
@@ -443,8 +440,6 @@ def main():
     mat_bone = create_material("MatBone", (0.91, 0.87, 0.79, 1.0), rough=0.48)
     mat_disc = create_material("MatDisc", (0.42, 0.76, 0.90, 1.0), rough=0.35)
     mat_musc = create_material("MatMuscle", (0.76, 0.30, 0.28, 1.0), rough=0.42)
-    mat_skin_m = create_material("MatSkinMale", (0.86, 0.71, 0.62, 1.0), rough=0.55)
-    mat_skin_f = create_material("MatSkinFemale", (0.92, 0.78, 0.70, 1.0), rough=0.50)
 
     catalog = {
         "source": "Z-Anatomy (BodyParts3D, CC BY-SA 4.0)",
@@ -525,28 +520,11 @@ def main():
             "anchors_male": {"start": p_start_t, "mid": p_mid_t, "end": p_end_t},
         }
 
-    # 3. 真实体表+立体五官皮肤壳
-    skin_pieces = []
-    for idx, o in enumerate(skin_src):
-        obj_copy, _, _ = make_clean_mesh_copy(o, f"skin_p_{idx:03d}", norm, False, target_polys=400, mat=mat_skin_m, export_scene=export_scene, depsgraph=depsgraph)
-        skin_pieces.append(obj_copy)
-    skin_merged = None
-    if skin_pieces:
-        bpy.ops.object.select_all(action="DESELECT")
-        for sp in skin_pieces:
-            sp.select_set(True)
-        bpy.context.view_layer.objects.active = skin_pieces[0]
-        bpy.ops.object.join()
-        skin_merged = bpy.context.view_layer.objects.active
-        skin_merged.name = "male_skin_shell"
-        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
-    # 导出男性 3 个 GLB
+    # 导出男性 2 个 GLB
     OUT_MODELS_DIR.mkdir(parents=True, exist_ok=True)
     export_selected_glb([x[1] for x in created_bones], OUT_MODELS_DIR / "male_bones.glb")
     export_selected_glb([x[1] for x in created_muscles], OUT_MODELS_DIR / "male_muscles.glb")
-    if skin_merged:
-        export_selected_glb([skin_merged], OUT_MODELS_DIR / "male_skin.glb")
 
     # ============================================================
     # [2/2] 原地零开销解剖二态性形变 -> 导出 FEMALE 全套 100% 解剖模型！
@@ -573,27 +551,14 @@ def main():
             "end": blender_to_three_vec(p_e),
         }
 
-    if skin_merged:
-        sm = skin_merged.data
-        nv = len(sm.vertices)
-        co = np.empty(nv * 3, dtype=np.float64)
-        sm.vertices.foreach_get("co", co)
-        fem_skin_pts = female_morph_blender_pts(co.reshape((nv, 3)))
-        sm.vertices.foreach_set("co", fem_skin_pts.ravel())
-        sm.update()
-        sm.materials.clear()
-        sm.materials.append(mat_skin_f)
-        skin_merged.name = "female_skin_shell"
 
     export_selected_glb([x[1] for x in created_bones], OUT_MODELS_DIR / "female_bones.glb")
     export_selected_glb([x[1] for x in created_muscles], OUT_MODELS_DIR / "female_muscles.glb")
-    if skin_merged:
-        export_selected_glb([skin_merged], OUT_MODELS_DIR / "female_skin.glb")
 
-    # 毫秒级同步全部 6 个 GLB 到 dist/models
+    # 毫秒级同步全部 4 个 GLB 到 dist/models
     if OUT_DIST_MODELS_DIR.parent.exists():
         OUT_DIST_MODELS_DIR.mkdir(parents=True, exist_ok=True)
-        for p in OUT_MODELS_DIR.glob("*.glb"):
+        for p in [OUT_MODELS_DIR / f"{sex}_{group}.glb" for sex in ("male", "female") for group in ("bones", "muscles")]:
             shutil.copy2(p, OUT_DIST_MODELS_DIR / p.name)
 
     CATALOG_PATH.write_text(json.dumps(catalog, ensure_ascii=False, indent=2), encoding="utf-8")

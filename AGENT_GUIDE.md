@@ -2,6 +2,8 @@
 
 本手册面向所有参与辅助调整体态参数的 AI Agent（包括 Antigravity、Codex、Claude Code 等）。
 
+> 在离线个人副本中调参。重算后两份已跟踪的 JSON 也可能包含私人数据，禁止提交个人副本及其截图。
+
 ## 核心工作流
 1. **单一真相源**：全身从脚底到人脸的所有姿态与不对称参数全部存储在 `02_profiles/my_body.json`（首次使用请先复制 `02_profiles/my_body.example.json` 为 `my_body.json`，该文件已在 `.gitignore` 中排除以保护个人隐私）。
 2. **右手解剖坐标系约定（角度=deg，位移=mm）**：
@@ -16,6 +18,7 @@
    - 执行全量重算：
      ```bash
      python 03_engine/build_twin.py
+     python 03_engine/opensim_exercise_solver.py
      ```
    - 若用户正在运行独立桌面客户端，直接提示用户点击右上角 **「🔄 刷新模型」** 即可原地热更新，无需重启软件。
 

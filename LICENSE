@@ -35,5 +35,4 @@ SOFTWARE.
 适用于 `04_viewer/public/models/*.glb`、`03_engine/app_icon_body.ico`（原创）之外的衍生解剖资产以及 `_runtime/assets/z_anatomy/zanatomy_catalog.json`：
 
 - 原始骨骼与肌肉解剖网格衍生自 **Z-Anatomy**（https://github.com/Z-Anatomy/Models-of-human-anatomy）与 **BodyParts3D / Database Center for Life Science (DBCLS)**，遵循 **CC BY-SA 4.0** 协议发布：https://creativecommons.org/licenses/by-sa/4.0/
-- 高精度一体化男女皮肤与亚洲五官人脸网格（`male_skin.glb` / `female_skin.glb`）衍生自 **MakeHuman**（https://github.com/makehumancommunity/makehuman），原始网格为 **CC0 1.0 公共领域** 许可。
 - 如需二次分发或修改上述 3D 解剖网格，请保留对 Z-Anatomy 与 BodyParts3D 的原始署名，并以相同协议（CC BY-SA 4.0）共享。

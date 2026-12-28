@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 本地高稳定性静态 Web 服务（禁用缓存，保证 Agent 调完模型刷新即见最新效果）
-监听 127.0.0.1:5178，托管 F:\拉伸系统\04_viewer\dist
+监听 127.0.0.1:5178，托管 04_viewer/dist
 """
 
 import http.server

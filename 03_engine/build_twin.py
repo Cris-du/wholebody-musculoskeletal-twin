@@ -8,7 +8,7 @@
    - 相对缩短/拉长率 ΔL%（负=缩短紧绷红，正=被拉长蓝）
    - 重力与不对称静力代偿紧张度（0~100，识别“长而紧”加班肌）
 3. 导出各骨骼节段相对中立位的刚体变换增量（供 Three.js 实时驱动 277+ 骨骼与 669 真实立体肌肉无缝 3D 形变）；
-4. 同步双写 04_viewer/public/data/ 与 04_viewer/dist/data/，生成 X 光 4 联叠合核对图与全量肌肉分析报告。
+4. 同步双写 04_viewer/public/data/ 与 04_viewer/dist/data/，生成 全量肌肉分析报告。
 """
 
 import json
@@ -19,17 +19,20 @@ from pathlib import Path
 from typing import Dict, List
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+
+ENGINE_DIR = Path(__file__).resolve().parent.parent / "03_engine"
+if str(ENGINE_DIR) not in sys.path:
+    sys.path.insert(0, str(ENGINE_DIR))
+from anatomy_attachments import classify_anatomy_layer, fix_muscle_attachments, sanitize_muscle_segments
 
 ROOT = Path(__file__).resolve().parent.parent
 PROFILE_PATH = ROOT / "02_profiles" / "my_body.json"
-EXAMPLE_PROFILE_PATH = ROOT / "02_profiles" / "my_body.example.json"
+if not PROFILE_PATH.is_file():
+    PROFILE_PATH = PROFILE_PATH.with_name("my_body.example.json")
 POSES_DIR = ROOT / "02_profiles" / "poses"
-XRAYS_PNG_DIR = ROOT / "01_raw_imaging" / "xrays_png"
 CATALOG_PATH = ROOT / "_runtime" / "assets" / "z_anatomy" / "zanatomy_catalog.json"
 VIEWER_DATA_DIR = ROOT / "04_viewer" / "public" / "data"
 VIEWER_DIST_DATA_DIR = ROOT / "04_viewer" / "dist" / "data"
-OUTPUT_OVERLAY_DIR = ROOT / "05_outputs" / "overlay_checks"
 OUTPUT_REPORT_DIR = ROOT / "05_outputs" / "reports"
 SIMTK_DIR = ROOT / "_runtime" / "assets" / "simtk"
 
@@ -265,6 +268,7 @@ def solve_skeleton(profile: dict, gender: str = "male") -> Dict[str, dict]:
         bones[f"scapula_{side}"] = {"pos": scap_pos, "R": scap_R}
 
         sh_joint = acromion + t1["R"] @ np.array([sign * 0.016 * s, -0.032 * s, 0.0])
+        # 肱骨沿 -Y 向下，外展(abduction>0) 需向 +X(左)/-X(右) 偏开，故为 +sign * abd
         hum_R = t1["R"] @ euler_anat(prot * 180.0, sign * abd, -sign * irot)
         elbow = sh_joint + hum_R @ np.array([0.0, -0.305 * s, 0.0])
         bones[f"humerus_{side}"] = {"pos": 0.5 * (sh_joint + elbow), "R": hum_R, "start": sh_joint, "end": elbow}
@@ -318,7 +322,7 @@ def compute_bone_deltas(bones_neutral: Dict[str, dict], bones_target: Dict[str, 
     return out
 
 
-def eval_all_zanatomy_muscles(catalog: dict, deltas: Dict[str, dict], profile: dict, gender: str) -> Dict[str, dict]:
+def eval_all_zanatomy_muscles(catalog: dict, deltas: Dict[str, dict], profile: dict, gender: str, bones_neutral: Dict[str, dict]) -> Dict[str, dict]:
     """
     对 Z-Anatomy 全部 669 块独立真实肌肉计算精确 3D 缩短/拉长率 ΔL% 与重力代偿紧张度！
     """
@@ -336,8 +340,9 @@ def eval_all_zanatomy_muscles(catalog: dict, deltas: Dict[str, dict], profile: d
         if l0 < 1e-4:
             l0 = 0.01
 
-        seg_s = m["seg_start"]
-        seg_e = m["seg_end"]
+        seg_s, seg_m, seg_e = sanitize_muscle_segments(
+            m["name_en"], m["side"], m["seg_start"], m["seg_mid"], m["seg_end"], p0_s, p0_e, bones_neutral
+        )
         ds = deltas.get(seg_s, deltas["pelvis"])
         de = deltas.get(seg_e, deltas["pelvis"])
 
@@ -425,111 +430,6 @@ def build_auto_desc(m: dict) -> str:
     return f"TA2 标准解剖分件（{m['name_en']}），位于{reg_zh}{lay_zh}，跨越骨骼节段 {m['seg_start']} ↔ {m['seg_end']}，随全身力线与关节位姿实时伸缩。"
 
 
-def generate_overlay_check(bones_my: Dict[str, dict], profile: dict) -> str:
-    OUTPUT_OVERLAY_DIR.mkdir(parents=True, exist_ok=True)
-    VIEWER_DATA_DIR.mkdir(parents=True, exist_ok=True)
-
-    panels = [
-        ("01_full_spine_AP_正位拼接.png", "全脊柱正位（脊柱中线+锁骨+骨盆拟合）", "spine_ap"),
-        ("02_full_spine_LAT_侧位拼接.png", "全脊柱侧位（颈/胸/腰曲度拟合）", "spine_lat"),
-        ("04_skull_jaw_cervical_AP_颅颌颈正位.png", "颅颌颈正位（下颌偏斜+咬合面+锁骨）", "head_ap"),
-        ("03_lower_limbs_AP_双下肢全长正位.png", "双下肢全长正位（髋-膝-踝机械轴）", "legs_ap"),
-    ]
-    target_h = 920
-    rendered_panels = []
-    spine_keys = [f"L{i}" for i in range(5, 0, -1)] + [f"T{i}" for i in range(12, 0, -1)] + [f"C{i}" for i in range(7, 0, -1)]
-    try:
-        font = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 22)
-    except Exception:
-        font = ImageFont.load_default()
-
-    for fname, title, mode in panels:
-        img_path = XRAYS_PNG_DIR / fname
-        if not img_path.exists():
-            continue
-        im = Image.open(img_path).convert("RGB")
-        scale = target_h / im.height
-        nw = int(im.width * scale)
-        im = im.resize((nw, target_h), Image.Resampling.LANCZOS)
-        draw = ImageDraw.Draw(im, "RGBA")
-
-        if mode == "spine_ap":
-            y_bot = bones_my["pelvis"]["pos"][1] - 0.14
-            y_top = bones_my["skull"]["pos"][1] + 0.08
-            px_per_m = (target_h * 0.90) / (y_top - y_bot)
-            cx = nw * 0.49
-            def to_px(p): return (cx + p[0] * px_per_m, target_h * 0.95 - (p[1] - y_bot) * px_per_m)
-            p_mid_x = to_px(bones_my["sacrum"]["pos"])[0]
-            draw.line([(p_mid_x, 30), (p_mid_x, target_h - 30)], fill=(120, 220, 255, 110), width=2)
-            pts = [to_px(bones_my[k]["pos"]) for k in spine_keys]
-            draw.line(pts, fill=(0, 245, 212, 230), width=4)
-            c_l = to_px(bones_my["clavicle_left"]["end"])
-            c_r = to_px(bones_my["clavicle_right"]["end"])
-            draw.line([c_r, c_l], fill=(255, 105, 97, 220), width=3)
-            p_l = to_px(bones_my["pelvis"]["pos"] + bones_my["pelvis"]["R"] @ np.array([0.13, 0.05, 0.0]))
-            p_r = to_px(bones_my["pelvis"]["pos"] + bones_my["pelvis"]["R"] @ np.array([-0.13, 0.05, 0.0]))
-            draw.line([p_r, p_l], fill=(255, 180, 60, 220), width=3)
-
-        elif mode == "spine_lat":
-            y_bot = bones_my["pelvis"]["pos"][1] - 0.14
-            y_top = bones_my["skull"]["pos"][1] + 0.07
-            px_per_m = (target_h * 0.90) / (y_top - y_bot)
-            sac_z = bones_my["sacrum"]["pos"][2]
-            cz = nw * 0.45
-            def to_px_lat(p): return (cz + (p[2] - sac_z) * px_per_m, target_h * 0.95 - (p[1] - y_bot) * px_per_m)
-            pts = [to_px_lat(bones_my[k]["pos"]) for k in spine_keys]
-            draw.line(pts, fill=(0, 245, 212, 230), width=4)
-            c7_px = to_px_lat(bones_my["C7"]["pos"])
-            draw.line([(c7_px[0], 30), (c7_px[0], target_h - 30)], fill=(255, 120, 100, 140), width=2)
-
-        elif mode == "head_ap":
-            y_bot = bones_my["T5"]["pos"][1]
-            y_top = bones_my["skull"]["pos"][1] + 0.08
-            px_per_m = (target_h * 0.88) / (y_top - y_bot)
-            c7_x = bones_my["C7"]["pos"][0]
-            cx = nw * 0.49
-            def to_px_h(p): return (cx + (p[0] - c7_x) * px_per_m, target_h * 0.94 - (p[1] - y_bot) * px_per_m)
-            c_pts = [to_px_h(bones_my[f"C{i}"]["pos"]) for i in range(7, 0, -1)]
-            draw.line(c_pts, fill=(0, 245, 212, 230), width=4)
-            m_pos, m_R = bones_my["mandible"]["pos"], bones_my["mandible"]["R"]
-            draw.line([to_px_h(m_pos + m_R @ np.array([-0.075, 0, 0])), to_px_h(m_pos + m_R @ np.array([0.075, 0, 0]))], fill=(255, 90, 90, 235), width=4)
-            draw.line([to_px_h(bones_my["clavicle_right"]["end"]), to_px_h(bones_my["clavicle_left"]["end"])], fill=(255, 195, 70, 230), width=3)
-
-        elif mode == "legs_ap":
-            y_bot, y_top = 0.02, bones_my["pelvis"]["pos"][1] + 0.06
-            px_per_m = (target_h * 0.92) / (y_top - y_bot)
-            cx = nw * 0.50
-            def to_px_l(p): return (cx + p[0] * px_per_m, target_h * 0.96 - (p[1] - y_bot) * px_per_m)
-            for side in ("left", "right"):
-                hip, knee, ankle = to_px_l(bones_my[f"femur_{side}"]["start"]), to_px_l(bones_my[f"femur_{side}"]["end"]), to_px_l(bones_my[f"tibia_{side}"]["end"])
-                draw.line([hip, knee, ankle], fill=(0, 245, 212, 230), width=4)
-                draw.line([hip, ankle], fill=(255, 110, 95, 170), width=2)
-
-        draw.rectangle([0, 0, nw, 42], fill=(10, 16, 26, 200))
-        draw.text((12, 9), title, fill=(240, 248, 255, 255), font=font)
-        rendered_panels.append(im)
-
-    if not rendered_panels:
-        return ""
-    gap = 12
-    total_w = sum(p.width for p in rendered_panels) + gap * (len(rendered_panels) + 1)
-    canvas = Image.new("RGB", (total_w, target_h + 74), (14, 19, 28))
-    x = gap
-    for p in rendered_panels:
-        canvas.paste(p, (x, 56))
-        x += p.width + gap
-    d = ImageDraw.Draw(canvas)
-    d.text((16, 14), f"3D 骨架叠合 X 光片核对图 | 档案: {profile['meta']['profile_id']} | 全量 669 肌束版", fill=(230, 240, 255), font=font)
-
-    out_main = OUTPUT_OVERLAY_DIR / "xray_alignment_check.png"
-    canvas.save(out_main, quality=95)
-    canvas.save(VIEWER_DATA_DIR / "xray_alignment_check.png", quality=95)
-    if VIEWER_DIST_DATA_DIR.parent.exists():
-        VIEWER_DIST_DATA_DIR.mkdir(parents=True, exist_ok=True)
-        canvas.save(VIEWER_DIST_DATA_DIR / "xray_alignment_check.png", quality=95)
-    return str(out_main)
-
-
 def generate_markdown_report(catalog: dict, male_metrics: dict, profile: dict, opensim_status: dict) -> str:
     OUTPUT_REPORT_DIR.mkdir(parents=True, exist_ok=True)
     rows = []
@@ -544,7 +444,7 @@ def generate_markdown_report(catalog: dict, male_metrics: dict, profile: dict, o
     top_long = sorted(rows, key=lambda r: r["delta_pct"], reverse=True)[:20]
 
     region_zh = {"face_jaw": "面部/颅颌", "neck": "颈部", "shoulder_arm": "肩带/上肢", "spine_core": "脊柱/核心", "pelvis_hip": "骨盆/髋部", "legs_feet": "下肢/足踝"}
-    layer_zh = {"superficial": "表层", "mid": "中层", "deep": "深层"}
+    layer_zh = {"superficial": "表层", "mid": "中层", "deep": "深层", "fascia": "筋膜/附属"}
 
     lines = [
         f"# 全身 100% 完整肌肉（共 {len(rows)} 块 TA2 独立骨骼肌）失衡分析报告",
@@ -588,12 +488,11 @@ def detect_opensim_status() -> dict:
 
 
 def main():
-    active_profile = PROFILE_PATH if PROFILE_PATH.exists() else EXAMPLE_PROFILE_PATH
-    if not active_profile.exists() or not CATALOG_PATH.exists():
-        print(f"[ERROR] 缺少体态档案或 Z-Anatomy 目录: {active_profile} / {CATALOG_PATH}", file=sys.stderr)
+    if not PROFILE_PATH.exists() or not CATALOG_PATH.exists():
+        print(f"[ERROR] 缺少个人档案或 Z-Anatomy 目录: {PROFILE_PATH} / {CATALOG_PATH}", file=sys.stderr)
         sys.exit(1)
 
-    my_profile = json.loads(active_profile.read_text(encoding="utf-8"))
+    my_profile = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
     neutral_profile = build_neutral_profile(my_profile)
     catalog = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
     opensim_status = detect_opensim_status()
@@ -605,22 +504,53 @@ def main():
             pspec = json.loads(pfile.read_text(encoding="utf-8"))
             pose_profiles.append((pspec["pose_id"], apply_pose_deltas(my_profile, neutral_profile, pspec)))
 
+    from opensim_exercise_solver import OpenSimBiomechEngine, match_opensim_key
+    engine = OpenSimBiomechEngine()
+    simulated = {}
+    for pid,p in pose_profiles:
+        pel=p["pelvis"]
+        row=dict(pelvis_tilt=-pel["anterior_tilt_deg"],pelvis_list=pel["lateral_tilt_deg"],
+                 pelvis_rotation=pel["axial_rot_deg"])
+        for coord,field,sign in [("lumbar_extension","flexion_deg",-1),("lumbar_bending","lateral_bend_deg",1),
+                                 ("lumbar_rotation","axial_rot_deg",1)]:
+            row[coord]=sign*sum(v[field]-neutral_profile[group][key][field] for group in ("lumbar","thoracic")
+                                for key,v in p[group].items())
+        for side in ("left","right"):
+            leg=p["lower_limbs"][side]
+            sh=p["shoulders"][side]
+            values=dict(hip_flexion=leg["hip_flex_deg"],hip_adduction=leg["hip_add_deg"],
+                        hip_rotation=leg["hip_rot_deg"],knee_angle=leg["knee_flex_deg"],
+                        subtalar_angle=-leg["ankle_eversion_deg"],arm_add=-sh.get("abduction_deg",4),
+                        arm_rot=sh["internal_rot_deg"],arm_flex=-sh["protraction_mm"]*.18,elbow_flex=8)
+            row.update({k+"_"+side[0]:v for k,v in values.items()})
+        simulated[pid]=engine.eval_frame_opensim(row)
     genders_out = {}
     bones_my_male = None
     male_current_metrics = None
 
+    bones_neutral_male_ref = None
     for gender in ("male", "female"):
         bones_neutral = solve_skeleton(neutral_profile, gender=gender)
+        if gender == "male":
+            bones_neutral_male_ref = bones_neutral
         states_g = {}
         for pid, prof in pose_profiles:
             b_pose = solve_skeleton(prof, gender=gender)
             if gender == "male" and pid == "current":
                 bones_my_male = b_pose
             deltas_raw = compute_bone_deltas(bones_neutral, b_pose)
-            m_metrics = eval_all_zanatomy_muscles(catalog, deltas_raw, prof, gender=gender)
+            m_metrics = eval_all_zanatomy_muscles(catalog, deltas_raw, prof, gender=gender, bones_neutral=bones_neutral)
             if gender == "male" and pid == "current":
                 male_current_metrics = m_metrics
 
+            for mid,m in catalog["muscles"].items():
+                key=match_opensim_key(m["name_en"],m["side"])
+                om=simulated[pid].get(key)
+                if om:
+                    arr=m_metrics[mid]
+                    arr[0]=om["delta_pct"]
+                    arr[2:6]=[om["length_mm"],om["neutral_mm"],"opensim","OpenSim 4.5.2 · 肌腱单元长度"]
+                    arr.append(dict(om,is_opensim=1,model_key=key))
             # 序列化给前端（去掉 numpy dR 仅留 p0/p1/dq）
             deltas_ser = {k: {"p0": v["p0"], "p1": v["p1"], "dq": v["dq"]} for k, v in deltas_raw.items()}
             states_g[pid] = {
@@ -638,22 +568,30 @@ def main():
         bid: {"seg": b["segment"], "cart": b["is_cartilage"], "raw": b["raw_name"]}
         for bid, b in catalog["bones"].items()
     }
-    muscles_cat = [
-        {
+    muscles_cat = []
+    for mid, m in catalog["muscles"].items():
+        am = m["anchors_male"]
+        af = m["anchors_female"]
+        seg_s, seg_m, seg_e = sanitize_muscle_segments(
+            m["name_en"], m["side"], m["seg_start"], m["seg_mid"], m["seg_end"],
+            am["start"], am["end"], bones_neutral_male_ref
+        )
+        new_layer = classify_anatomy_layer(m["name_en"])
+        muscles_cat.append({
             "id": mid,
             "name_zh": m["name_zh"],
             "name_en": m["name_en"],
             "group_key": m["group_key"],
             "side": m["side"],
             "region": m["region"],
-            "layer": m["layer"],
-            "seg_start": m["seg_start"],
-            "seg_mid": m["seg_mid"],
-            "seg_end": m["seg_end"],
-            "desc": build_auto_desc(m),
-        }
-        for mid, m in catalog["muscles"].items()
-    ]
+            "layer": new_layer,
+            "seg_start": seg_s,
+            "seg_mid": seg_m,
+            "seg_end": seg_e,
+            "anc_m": [round(float(v), 4) for v in (*am["start"], *am["end"])],
+            "anc_f": [round(float(v), 4) for v in (*af["start"], *af["end"])],
+            "desc": build_auto_desc({**m, "seg_start": seg_s, "seg_end": seg_e}),
+        })
 
     payload = {
         "schema_version": "2.0-zanatomy-dual",
@@ -673,12 +611,10 @@ def main():
         VIEWER_DIST_DATA_DIR.mkdir(parents=True, exist_ok=True)
         (VIEWER_DIST_DATA_DIR / "twin_data.json").write_text(json_text, encoding="utf-8")
 
-    overlay_path = generate_overlay_check(bones_my_male, my_profile)
     report_path = generate_markdown_report(catalog, male_current_metrics, my_profile, opensim_status)
 
-    print(f"[OK] V2 全量编译完成！骨骼={len(bones_cat)} 块 | 独立肌肉={len(muscles_cat)} 块 | 双性别(男+女) × {len(pose_profiles)} 套姿态")
+    print(f"[OK] V7 全量编译完成！骨骼={len(bones_cat)} 块 | 独立肌肉={len(muscles_cat)} 块 | 双性别(男+女) × {len(pose_profiles)} 套姿态")
     print(f"[OK] twin_data.json 大小: {len(json_text)/1024/1024:.2f} MB")
-    print(f"[OK] 叠合核对图: {overlay_path}")
     print(f"[OK] 全量分析报告: {report_path}")
 
 

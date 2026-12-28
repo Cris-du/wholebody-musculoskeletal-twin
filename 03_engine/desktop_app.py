@@ -19,7 +19,7 @@ from pathlib import Path
 import webview
 
 def resolve_dist_dir() -> Path:
-    """向上自动定位 04_viewer/dist，兼容源码直跑与 PyInstaller 打包后的独立 exe"""
+    """向上自动定位 04_viewer/dist，兼容脚本直跑与打包后的独立 exe"""
     start = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
     for cand in [start, *start.parents]:
         d = cand / "04_viewer" / "dist"
@@ -64,7 +64,7 @@ def main():
         import ctypes
         ctypes.windll.user32.MessageBoxW(
             0,
-            f"未找到模型渲染目录：\n{DIST_DIR}\n\n请先在 04_viewer 目录执行 npm install && npm run build。",
+            f"未找到模型渲染目录：\n{DIST_DIR}\n\n请确认软件位于项目根目录下。",
             "全身肌肉骨骼数字孪生 - 启动提示",
             0x10,
         )

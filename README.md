@@ -1,135 +1,101 @@
-﻿# 全身肌肉骨骼数字孪生工作站 (Whole-Body Musculoskeletal Digital Twin)
+# 全身肌肉骨骼数字孪生 · V7
 
-> 一款基于 **Z-Anatomy (BodyParts3D)** + **Three.js** + **Python / OpenSim 生态** + **Windows 原生独立桌面客户端 (`pywebview`)** 的开源全身 3D 肌肉骨骼可视化与体态/拉伸分析工具。  
-> 支持 **♂ 男性 / ♀ 女性双套 100% 全量骨骼肌模型（669 块独立肌肉 + 317 块真实骨骼与软骨 + 立体人脸与体表皮肤）**，并采用 **Model-as-Code（代码化人体模型）** 架构，可直接配合 AI Agent（Antigravity / Codex / Claude Code 等）通过 JSON 参数化调节全身力线与拉伸动作。
+在浏览器或 Windows 桌面上逐层查看男女解剖模型，对照静态体态与真实动捕，观察肌肉长度和发力估算如何随姿势变化。仓库自带 **175 cm、68 kg 的虚构示范档案**和预计算结果。只看演示时无需安装 OpenSim，也无需上传任何资料。
 
-![男性全身 100% 解剖数字孪生演示](docs/preview_male.png)
+![示范档案的全身解剖与肌肉详情](docs/images/anatomy.jpg)
 
-![女性全身 100% 解剖数字孪生演示](docs/preview_female.png)
+## 五分钟上手
 
-![高精度亚洲 3D 人脸与脸歪对称评估特写](docs/preview_face.png)
+在安装 Node.js 24 和 Git 的环境中执行以下命令。
 
----
-
-## 核心特性
-
-1. **100% 全身骨骼肌与骨骼真实解剖复刻（男 / 女双模型一键切换）**
-   - 直接提取并规范化自国际解剖学标准（TA2）开源数据库 **Z-Anatomy / BodyParts3D**：
-     - **669 块独立 3D 骨骼肌网格**：覆盖面部全部表情肌、咬肌/颞肌/翼内外肌、颈部舌骨上下肌/斜角肌/枕下肌、背部逐节多裂肌/回旋肌/竖脊肌、胸腹核心与盆底肌、上肢前臂与手指内在肌、下肢与足底全部内在肌；
-     - **317 块独立 3D 骨骼与椎间盘/软骨**：含逐节颈胸腰椎（C1–C7 / T1–T12 / L1–L5）、24 根肋骨、上下牙列与手足小骨；
-     - **真实半透明体表与精细人脸外皮**：可直观观察**下颌偏斜、大小脸/咬肌轮廓、高低眉与口角倾角**等颅颌面不对称特征。
-   - **♂ 男性 / ♀ 女性双套模型**：女性模型经由解剖学性别二态性连续 3D 空间形变生成（宽骨盆与大耻骨角、更大生理 Q 角、窄肩收腰、胸廓收窄、自然加深腰前凸与柔和下颌轮廓），骨骼、肌肉、皮肤三层同步形变无穿模，并分别执行独立力学长度计算。
-
-2. **直观“红缩 / 蓝拉”热力图 + 重力代偿紧张度分析**
-   - **结构长度模式（ΔL%）**：对比标准理想中立态，**红色**代表相对缩短（通常偏紧，优先放松/拉伸），**蓝色**代表被拉长（偏弱或代偿牵张，切忌盲目猛拉），**灰/自然肌色**代表接近中立。
-   - **重力代偿紧张度模式**：帮助识别临床康复中常见的 **“拉长且紧张（Locked Long）”** 代偿加班肌群。
-   - **3D 跟随旋转 `L / R` 解剖方位标**：严格遵循医学影像左右约定（正面看时画面右侧为身体左侧 `L`，画面左侧为身体右侧 `R`），旋转至任意角度均清晰标注身体左右与前后方向。
-
-3. **专业解剖软件级交互与“透视看脊柱”模式**
-   - **一键 `🦴 透视看脊柱`**：自动隐藏皮肤、将肌肉虚化为半透明红蓝虚影、开启青色脊柱中轴线并聚焦脊柱背侧视角，边看脊柱骨头弯曲边看外层肌群张力。
-   - **双透明度滑块**：独立调节「人脸与皮肤透明度」与「肌肉整体透明度（0%–100%）」。
-   - **全量检索与手动逐块剥皮**：支持中/英文关键词瞬间检索全部 669 块肌肉；点选任意外层大肌可一键「隐藏此肌肉」逐层剥皮或「孤立只看此肌」。
-   - **底部姿态与拉伸对比滑块**：内置多套拉伸/矫正示例姿态，拖动 `0% ↔ 100%` 平滑观察目标短缩红肌在拉伸过程中如何逐步变白变蓝。
-
-4. **AI Agent 友好的 Model-as-Code 架构**
-   - 全身从足底足弓、双膝、骨盆、逐节腰胸颈椎到颅骨与下颌的所有参数全部集中于单一 JSON 档案（`02_profiles/my_body.json`，配严格 JSON Schema 校验），详见 [`AGENT_GUIDE.md`](AGENT_GUIDE.md)。
-   - 支持本地独立桌面客户端（`pywebview` 原生 Windows 窗口，无需浏览器与外部常驻服务）与右上角 **「🔄 刷新模型」** 一键热重载。
-
----
-
-## 目录结构
-
-```text
-wholebody-musculoskeletal-twin/
-├── README.md                              # 项目中文说明
-├── AGENT_GUIDE.md                         # 给 AI Agent（Antigravity/Codex 等）的标准调参手册
-├── LICENSE                                # 双许可声明（代码 MIT / 衍生 3D 解剖资产 CC BY-SA 4.0）
-├── requirements.txt                       # Python 依赖清单
-├── 01_raw_imaging/                        # 本地私有医学影像目录（已在 .gitignore 中排除，绝不上传）
-│   └── SimTK_下载清单.md                   # 可选进阶：OpenSim 4.5 SimTK 原生动力学模型指引
-├── 02_profiles/                           # 体态与拉伸参数档案
-│   ├── body_profile.schema.json           # JSON 参数范围校验 Schema
-│   ├── my_body.example.json               # 公开演示体态档案（请复制为 my_body.json 使用）
-│   └── poses/                             # 预设拉伸/矫正动作增量 JSON 库
-├── 03_engine/                             # Python 计算引擎、Blender 导出与桌面端
-│   ├── build_twin.py                      # 全身 669 块肌肉男女双模型生物力学求解器
-│   ├── desktop_app.py                     # Windows 原生独立桌面客户端入口（pywebview）
-│   ├── serve_viewer.py                    # 轻量无缓存本地 HTTP 服务（备选浏览器模式）
-│   ├── export_zanatomy_dual.py            # 从 Z-Anatomy Startup.blend 导出男女全量 GLB 的无头 Blender 脚本
-│   ├── anatomy_zh_dict.py                 # TA2 国际解剖学 669 肌中英词典与深浅层分类器
-│   └── app_icon_body.ico                  # 清爽极简人体应用图标
-├── 04_viewer/                             # Three.js + Vite 前端可视化工作站
-│   ├── index.html
-│   ├── package.json
-│   ├── src/                               # 前端源码
-│   └── public/                            # 内置开箱即用男女 6 个 GLB 与公开示例数据
-└── _runtime/assets/z_anatomy/
-    └── zanatomy_catalog.json              # 669 肌肉 + 317 骨骼规范化解剖索引目录
-```
-
----
-
-## 快速开始
-
-### 环境要求
-- Python 3.10+（推荐 3.11）
-- Node.js 18+（用于构建 `04_viewer` 前端）
-- Windows 10/11（独立桌面窗口模式内置调用系统自带的 Edge WebView2，无需额外安装浏览器插件）
-
-### 1. 安装依赖与构建前端
-```bash
-# 1) 克隆仓库
+~~~sh
 git clone https://github.com/Cris-du/wholebody-musculoskeletal-twin.git
-cd wholebody-musculoskeletal-twin
+cd wholebody-musculoskeletal-twin/04_viewer
+npm ci
+npm run dev
+~~~
 
-# 2) 安装 Python 依赖
-pip install -r requirements.txt
+打开终端显示的本地地址（默认端口 5178）。请使用支持 WebGL 2 的浏览器。
 
-# 3) 构建前端静态资源（含 Three.js 离线打包）
-cd 04_viewer
-npm install
-npm run build
-cd ..
-```
+1. 在「静态体态」下对照中立态、档案体态和三套示范姿势。点选一块肌肉，查看右侧的数据来源。
+2. 在「OpenCap 真实动捕」选择徒手深蹲，拖到最低点，切换「OpenSim 主动发力」。点选股外侧肌，比较不同相位的激活度、主动肌力和力矩残差。
+3. 切换女性模型，依次试用「全肌肉」「剥表层」「仅深层」「纯骨骼」。也可以逐件隐藏或孤立查看，再单独打开筋膜层。
 
-### 2. 创建你自己的体态参数并运行计算引擎
-```bash
-# 复制示例配置为你私有的 my_body.json（已被 .gitignore 忽略，纯本地保存）
-cp 02_profiles/my_body.example.json 02_profiles/my_body.json
+![公开深蹲动捕的主动发力估算](docs/images/squat.jpg)
 
-# 运行全量 669 块肌肉男女双模型求解（自动同步写入前端目录）
-python 03_engine/build_twin.py
-```
+## 模型与运动
 
-### 3. 启动本地独立桌面软件（推荐，无需浏览器）
-```bash
+- **分层解剖**　每套模型含 317 件骨骼与软骨、462 件骨骼肌（表层 140、中层 124、深层 198）以及 207 件筋膜、滑囊、腱鞘等附属结构。四级剥离参考 3Dbody 的交互方式。模型不带外皮。女性网格由基础网格按比例形变生成。
+- **六项动捕**　Stanford OpenCap 公开 .mot 驱动深蹲、坐站、步行、慢跑、垂直纵跳和跳深。每项取 19 个关键帧，支持原始动作和叠加档案基线两种模式。播放时在关键帧之间插值。
+- **显示与点选**　跨双关节肌肉采用起点、中间骨、终点三骨分段双四元数蒙皮（DQS）。尺骨跟随屈肘，桡骨和手掌同步旋前旋后（pro_sup）。镜像网格独立拷贝 glTF 共享索引后再翻转绕序，重算法线，配合左右对称无影灯和动态包围盒进行点选。极端姿势仍可能局部相交。
+
+![女性模型的深层解剖](docs/images/layers.jpg)
+
+## 如何读数
+
+| 界面指标 | 计算方法与适用范围 |
+| --- | --- |
+| 结构长度 ΔL% | 100 ×（当前长度 / 中立长度 − 1）。正值表示拉长。128 个核心肌束由 OpenSim 4.5.2 沿模型路径点及包裹曲面计算肌腱肌肉单元长度。 |
+| 归一化纤维长 l̃、被动力 | l̃ 为纤维长与最优纤维长之比。Hill 型模型给出沿肌腱方向的被动分力（N）。「代偿紧张度」是可视化评分，不能按牛顿解读。 |
+| 主动发力 | 用模型重力、估计足底支撑、真实力臂与力长关系做有界最小二乘优化，输出激活度（0–100%）、主动肌力（N）与力矩残差（N·m）。残差越大，拟合越差。 |
+| 3D 解剖几何补齐 | 其余 541 件按男女各自骨架和锚点计算几何变化，含非收缩附属结构。未估算主动发力的肌肉显示为灰色，不能解读为零激活。 |
+
+**适用边界**　男女共用通用 OpenSim 双模型，身高体重不会自动完成个体肌力标定。各帧按准静态条件求解，缺少实测地反力，未计惯性和座椅反力。尤其在腾空、落地和坐站阶段，请结合残差解读。颜色与力值仅供教学及模型探索，不能替代肌电、测力台或临床评估。
+
+## 本地构建与 Windows 桌面端
+
+在 `04_viewer` 中执行 `npm run build` 生成 `dist/`。从仓库根目录运行 `python 03_engine/serve_viewer.py` 可预览构建结果（先关闭占用同一端口的开发服务）。Windows 安装 WebView2 运行时后，也可在 Python 环境中运行以下命令启动独立窗口。
+
+~~~sh
+python -m pip install pywebview
 python 03_engine/desktop_app.py
-```
-如需打包为双击即开的独立 Windows `.exe` 桌面程序（无黑框）：
-```powershell
-pip install pyinstaller
-pyinstaller --noconfirm --clean --onedir --windowed `
-  --name "全身肌肉骨骼数字孪生" `
-  --icon "03_engine/app_icon_body.ico" `
-  --collect-all webview --collect-all pythonnet --collect-all clr_loader `
-  "03_engine/desktop_app.py"
-```
+~~~
 
----
+## 重新计算
 
-## 隐私与医学安全声明
+仅在调整参数或重新求解时需要此步骤。使用装有 OpenSim 4.5.2 Python 绑定的环境，在仓库根目录执行 `python -m pip install -r requirements.txt`。先用 `python -c "import opensim, scipy; print(opensim.__version__)"` 核对环境。
 
-- **个人隐私保护**：本开源仓库**不包含任何真实个人医学影像、X 光片或真实个人体态档案**；所有示例数据均为虚构通用参数。用户在本地使用时，请将个人影像放于 `01_raw_imaging/`、个人档案存为 `02_profiles/my_body.json`，`.gitignore` 已默认屏蔽这些路径防止误提交。
-- **医学免责声明**：本工具仅用于人体解剖可视化、体态力线理解与生物力学拉伸趋势演示，**不构成任何医疗诊断或临床治疗建议**。如存在疼痛、神经压迫症状或中重度脊柱侧弯，请务必前往正规医院骨科、康复医学科或口腔科面诊。
+按各自授权取得下列原始资源，使用下列文件名。仓库只随附解剖目录和预计算结果，未打包 .osim 或 .mot 原件。
 
----
+~~~text
+_runtime/assets/
+├── simtk/
+│   ├── RajagopalLaiUhlrich2023.osim
+│   └── MoBL_ARMS_millard.osim
+└── opencap/
+    ├── opencap_4d5c3e_squat.mot
+    ├── opencap_4d5c3e_STS.mot
+    ├── opencap_4d5c3e_walk_1_25ms.mot
+    ├── opencap_4d5c3e_run_2_5ms.mot
+    ├── opencap_9eea5b_jump2.mot
+    └── opencap_4d5c3e_DJ.mot
+~~~
 
-## 开源协议与致谢 (Credits & License)
+模型分别提供 80 和 50 个肌肉单元，映射到查看器后有 128 个唯一实算肌束。动捕文件来自公开会话 4d5c3eb1 和 9eea5bf0（会话标识前缀），动作映射见 [求解器](03_engine/opensim_exercise_solver.py)。请先备齐文件，避免用缺项结果覆盖演示。
 
-- **原创代码**：采用 [MIT License](LICENSE) 开源。
-- **3D 解剖与人脸网格资产**：
-  - 骨骼与全部 669 块骨骼肌（`*_bones.glb`、`*_muscles.glb`、`zanatomy_catalog.json`）衍生自开源项目 **[Z-Anatomy](https://github.com/Z-Anatomy/Models-of-human-anatomy)** 及日本生命科学数据库 **[BodyParts3D (DBCLS)](https://lifesciencedb.jp/bp3d/)**，遵循 **[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)** 协议共享。
-  - 高精度一体化男女皮肤与亚洲五官人脸网格（`male_skin.glb`、`female_skin.glb`）衍生自 **[MakeHuman](https://github.com/makehumancommunity/makehuman)**（**CC0 1.0 公共领域**）。
-  - 衷心感谢 Z-Anatomy、BodyParts3D 与 MakeHuman 社区的开源贡献！
-- 可选生物力学进阶引擎兼容 **[OpenSim](https://opensim.stanford.edu/)** 与 **[SimTK](https://simtk.org/)** 开源社区模型体系。
+~~~sh
+python 03_engine/build_twin.py
+python 03_engine/opensim_exercise_solver.py
+~~~
 
+静态和动态结果分别写入 `04_viewer/public/data/twin_data.json` 与 `exercises_data.json`。核对终端双模型加载和六项动作完成提示，刷新页面或重新构建。
+
+### 自定义档案与 AI 调参
+
+两个脚本优先读取 `02_profiles/my_body.json`，缺省时读取 [示范档案](02_profiles/my_body.example.json)。在独立的本地工作副本中，用 PowerShell 创建个人档案，已有文件时跳过复制。
+
+~~~powershell
+if (!(Test-Path 02_profiles/my_body.json)) {
+    Copy-Item 02_profiles/my_body.example.json 02_profiles/my_body.json
+}
+~~~
+
+对照 [Schema](02_profiles/body_profile.schema.json) 和 [Model-as-Code 调参指南](AGENT_GUIDE.md)，可让 AI 只生成需要修改的 JSON 字段，核对单位和方向后在本地应用。例如将 `face_and_jaw.head_forward_shift_mm` 增加 5，再执行两条重算命令，观察颈部变化。
+
+**隐私提醒**　个人档案受 .gitignore 保护，但重新生成的两个 JSON 已受 Git 跟踪，可能携带档案元数据及体态参数。请勿提交个人副本、报告、截图或影像。公开演示请从干净副本使用虚构档案重建。
+
+## 许可与致谢
+
+原创代码采用 MIT 许可。解剖网格及目录衍生自 [Z-Anatomy](https://github.com/Z-Anatomy/Models-of-human-anatomy) 与 BodyParts3D / DBCLS，经过分件、减面、形变和锚点提取，按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 署名并以相同方式共享。详见 [LICENSE](LICENSE)。
+
+感谢 [OpenSim](https://opensim.stanford.edu/)、Rajagopal、Lai、Uhlrich 和 MoBL-ARMS 模型作者，以及 [Stanford OpenCap](https://www.opencap.ai/) 提供的运动分析工具和公开示例。第三方模型与动捕数据按原作者条款使用。
