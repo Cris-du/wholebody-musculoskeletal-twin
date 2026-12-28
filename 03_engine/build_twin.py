@@ -8,7 +8,7 @@
    - 相对缩短/拉长率 ΔL%（负=缩短紧绷红，正=被拉长蓝）
    - 重力与不对称静力代偿紧张度（0~100，识别“长而紧”加班肌）
 3. 导出各骨骼节段相对中立位的刚体变换增量（供 Three.js 实时驱动 277+ 骨骼与 669 真实立体肌肉无缝 3D 形变）；
-4. 同步双写 04_viewer/public/data/ 与 04_viewer/dist/data/，生成 全量肌肉分析报告。
+4. 将模型写入 Git 忽略的 04_viewer/local_data/，生成本地全量肌肉分析报告，不覆盖公开演示或发布目录。
 """
 
 import json
@@ -31,8 +31,7 @@ if not PROFILE_PATH.is_file():
     PROFILE_PATH = PROFILE_PATH.with_name("my_body.example.json")
 POSES_DIR = ROOT / "02_profiles" / "poses"
 CATALOG_PATH = ROOT / "_runtime" / "assets" / "z_anatomy" / "zanatomy_catalog.json"
-VIEWER_DATA_DIR = ROOT / "04_viewer" / "public" / "data"
-VIEWER_DIST_DATA_DIR = ROOT / "04_viewer" / "dist" / "data"
+VIEWER_DATA_DIR = ROOT / "04_viewer" / "local_data"
 OUTPUT_REPORT_DIR = ROOT / "05_outputs" / "reports"
 SIMTK_DIR = ROOT / "_runtime" / "assets" / "simtk"
 
@@ -607,9 +606,6 @@ def main():
     VIEWER_DATA_DIR.mkdir(parents=True, exist_ok=True)
     json_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     (VIEWER_DATA_DIR / "twin_data.json").write_text(json_text, encoding="utf-8")
-    if VIEWER_DIST_DATA_DIR.parent.exists():
-        VIEWER_DIST_DATA_DIR.mkdir(parents=True, exist_ok=True)
-        (VIEWER_DIST_DATA_DIR / "twin_data.json").write_text(json_text, encoding="utf-8")
 
     report_path = generate_markdown_report(catalog, male_current_metrics, my_profile, opensim_status)
 

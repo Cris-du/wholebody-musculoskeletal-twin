@@ -33,7 +33,6 @@ from build_twin import (
     CATALOG_PATH,
     PROFILE_PATH,
     VIEWER_DATA_DIR,
-    VIEWER_DIST_DATA_DIR,
     build_neutral_profile,
     compute_bone_deltas,
     euler_anat,
@@ -860,9 +859,6 @@ def build_all_opencap_motions():
     text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     VIEWER_DATA_DIR.mkdir(parents=True, exist_ok=True)
     (VIEWER_DATA_DIR / "exercises_data.json").write_text(text, encoding="utf-8")
-    if VIEWER_DIST_DATA_DIR.parent.exists():
-        VIEWER_DIST_DATA_DIR.mkdir(parents=True, exist_ok=True)
-        (VIEWER_DIST_DATA_DIR / "exercises_data.json").write_text(text, encoding="utf-8")
     print(f"[ALL OPENCAP DONE] {len(order_ok)} 项 Stanford OpenCap 真实动捕求解完成！exercises_data.json = {len(text)/1024/1024:.2f} MB", flush=True)
 
 

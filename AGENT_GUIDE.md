@@ -15,7 +15,7 @@
    - `axial_rot_deg`：绕 Y 轴，**正值 = 向左旋，负值 = 向右旋**
 3. **调参闭环命令**：
    - 备份并修改 `02_profiles/my_body.json`（符合 `02_profiles/body_profile.schema.json`）；
-   - 执行全量重算：
+   - 执行全量重算（两个生成结果仅写入 Git 忽略的 `04_viewer/local_data/`，不得复制到 `public/data/` 或 `dist/data/`）：
      ```bash
      python 03_engine/build_twin.py
      python 03_engine/opensim_exercise_solver.py

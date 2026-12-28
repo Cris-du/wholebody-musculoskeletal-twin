@@ -34,6 +34,9 @@ _runtime/assets/simtk/
 # 前端依赖与构建产物
 04_viewer/node_modules/
 04_viewer/dist/
+# 本地计算结果，不进入公开演示或静态构建
+04_viewer/local_data/
+04_viewer/public/data/xray_alignment_check.png
 
 # Python / 系统缓存
 __pycache__/

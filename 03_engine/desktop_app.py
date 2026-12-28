@@ -16,6 +16,8 @@ import sys
 import threading
 from pathlib import Path
 
+from local_viewer_data import resolve_local_data_request
+
 import webview
 
 def resolve_dist_dir() -> Path:
@@ -34,6 +36,9 @@ DIST_DIR = resolve_dist_dir()
 class QuietNoCacheHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(DIST_DIR), **kwargs)
+
+    def translate_path(self, path):
+        return resolve_local_data_request(super().translate_path(path), DIST_DIR)
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")

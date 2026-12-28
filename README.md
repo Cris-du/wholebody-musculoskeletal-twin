@@ -78,7 +78,7 @@ python 03_engine/build_twin.py
 python 03_engine/opensim_exercise_solver.py
 ~~~
 
-静态和动态结果分别写入 `04_viewer/public/data/twin_data.json` 与 `exercises_data.json`。核对终端双模型加载和六项动作完成提示，刷新页面或重新构建。
+静态和动态结果分别写入 Git 忽略的 `04_viewer/local_data/twin_data.json` 与 `exercises_data.json`。本地开发服务、预览服务及 Windows 桌面端会优先读取对应的本地结果；未生成时使用内置公开演示。核对终端双模型加载和六项动作完成提示，刷新页面即可，无需把本地数据复制到 `public/` 或 `dist/`。
 
 ### 自定义档案与 AI 调参
 
@@ -92,7 +92,7 @@ if (!(Test-Path 02_profiles/my_body.json)) {
 
 对照 [Schema](02_profiles/body_profile.schema.json) 和 [Model-as-Code 调参指南](AGENT_GUIDE.md)，可让 AI 只生成需要修改的 JSON 字段，核对单位和方向后在本地应用。例如将 `face_and_jaw.head_forward_shift_mm` 增加 5，再执行两条重算命令，观察颈部变化。
 
-**隐私提醒**　个人档案受 .gitignore 保护，但重新生成的两个 JSON 已受 Git 跟踪，可能携带档案元数据及体态参数。请勿提交个人副本、报告、截图或影像。公开演示请从干净副本使用虚构档案重建。
+**隐私提醒**　个人档案和生成结果位于 Git 忽略的本地路径；`public/data/` 的两份示范文件与普通静态发布包保持不变。构建会校验公开演示目录及文件指纹，发现额外文件或改动则拒绝打包。升级旧版本前先备份本地改动并在干净副本重新构建 `dist/`，不要直接分享旧版 `dist` 或完整工作目录；提交前检查暂存区。需要更新公开演示时，请在独立干净副本仅用虚构档案生成，确认内容确实可公开后才替换两份演示并同步更新 `verify_public_data.mjs` 的指纹。该校验不追溯旧提交，也不替代发布审核。
 
 ## 许可与致谢
 

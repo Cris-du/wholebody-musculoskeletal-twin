@@ -9,6 +9,8 @@ import socketserver
 import sys
 from pathlib import Path
 
+from local_viewer_data import resolve_local_data_request
+
 HOST = "127.0.0.1"
 PORT = 5178
 DIST_DIR = Path(__file__).resolve().parent.parent / "04_viewer" / "dist"
@@ -17,6 +19,9 @@ DIST_DIR = Path(__file__).resolve().parent.parent / "04_viewer" / "dist"
 class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(DIST_DIR), **kwargs)
+
+    def translate_path(self, path):
+        return resolve_local_data_request(super().translate_path(path), DIST_DIR)
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
