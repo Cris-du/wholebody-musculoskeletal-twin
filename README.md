@@ -1,101 +1,117 @@
-# 全身肌肉骨骼数字孪生 · V7
+# 全身肌肉骨骼数字孪生
 
-在浏览器或 Windows 桌面上逐层查看男女解剖模型，对照静态体态与真实动捕，观察肌肉长度和发力估算如何随姿势变化。仓库自带 **175 cm、68 kg 的虚构示范档案**和预计算结果。只看演示时无需安装 OpenSim，也无需上传任何资料。
+**拖动一块骨骼，观察相邻肌肉如何改变。** 在同一套三维图谱里，你也可以反过来指定肌肉的目标长度，让关节尝试满足约束，或沿着深蹲的时间轴查看屈髋角度、估算肌力与左右差异。
 
-![示范档案的全身解剖与肌肉详情](docs/images/anatomy.jpg)
+[快速开始](#快速开始) · [动作仿真](#六个标准动作) · [手机触控](#手机触控) · [JSON 与 AI](#用-json-和-ai-调整体态) · [重新计算](#重新计算) · [开发指南](AGENT_GUIDE.md)
 
-## 五分钟上手
+![亮白主题下的桌面工作站，左侧选择解剖分层，右侧显示虚拟示例的体态概览、肌肉刻度和 JSON 与 AI 协同入口](docs/images/desktop_light.png)
 
-在安装 Node.js 24 和 Git 的环境中执行以下命令。
+本次开源版从 V7 的双模型图谱升级到 **V16 桌面工作站** 和 **V17.4 触控 PWA**。仓库随附两个可直接托管的构建目录、虚拟示例和六套标准动作。查看和交互只需支持 WebGL 2 的浏览器，运行时从同一站点加载资源。
 
-~~~sh
-git clone https://github.com/Cris-du/wholebody-musculoskeletal-twin.git
-cd wholebody-musculoskeletal-twin/04_viewer
-npm ci
-npm run dev
-~~~
+| 每套模型 | 数量 | 可以观察什么 |
+| --- | ---: | --- |
+| 骨骼及相关结构 | 317 | 骨段、软骨、椎间盘和关节位置 |
+| 骨骼肌 | 462 | 分层、长度变化、左右差异和已匹配肌肉的估算激活度 |
+| 附属结构 | 207 | 筋膜、滑囊和腱鞘等随骨段移动的位置 |
 
-打开终端显示的本地地址（默认端口 5178）。请使用支持 WebGL 2 的浏览器。
+男女模型各有 **986 件结构，中文名称覆盖率 100%**。界面中的 669 项合计了骨骼肌和附属结构。附属结构不参与收缩肌力估算。
 
-1. 在「静态体态」下对照中立态、档案体态和三套示范姿势。点选一块肌肉，查看右侧的数据来源。
-2. 在「OpenCap 真实动捕」选择徒手深蹲，拖到最低点，切换「OpenSim 主动发力」。点选股外侧肌，比较不同相位的激活度、主动肌力和力矩残差。
-3. 切换女性模型，依次试用「全肌肉」「剥表层」「仅深层」「纯骨骼」。也可以逐件隐藏或孤立查看，再单独打开筋膜层。
+## 快速开始
 
-![公开深蹲动捕的主动发力估算](docs/images/squat.jpg)
+在仓库根目录打开终端。选择一个命令启动，或在两个终端分别运行。页面需要通过 HTTP 加载模块、数据和网格。
 
-## 模型与运动
+| 入口 | 命令 | 浏览器 |
+| --- | --- | --- |
+| 桌面工作站 | `python 03_engine/serve_viewer.py` | [localhost:5178](http://localhost:5178/) |
+| 手机触控版预览 | `python -m http.server 5180 --bind localhost --directory 05_mobile_viewer/dist` | [localhost:5180](http://localhost:5180/) |
 
-- **分层解剖**　每套模型含 317 件骨骼与软骨、462 件骨骼肌（表层 140、中层 124、深层 198）以及 207 件筋膜、滑囊、腱鞘等附属结构。四级剥离参考 3Dbody 的交互方式。模型不带外皮。女性网格由基础网格按比例形变生成。
-- **六项动捕**　Stanford OpenCap 公开 .mot 驱动深蹲、坐站、步行、慢跑、垂直纵跳和跳深。每项取 19 个关键帧，支持原始动作和叠加档案基线两种模式。播放时在关键帧之间插值。
-- **显示与点选**　跨双关节肌肉采用起点、中间骨、终点三骨分段双四元数蒙皮（DQS）。尺骨跟随屈肘，桡骨和手掌同步旋前旋后（pro_sup）。镜像网格独立拷贝 glTF 共享索引后再翻转绕序，重算法线，配合左右对称无影灯和动态包围盒进行点选。极端姿势仍可能局部相交。
+命令仅监听本机。要在手机上使用，可在手机本地托管或将 **`05_mobile_viewer/dist/` 的内容**放在自己管理的 HTTPS 静态站点，保持子目录结构。用手机浏览器打开站点，支持的浏览器可从菜单添加到主屏幕。只发布需要的静态目录，不要托管项目根目录。
 
-![女性模型的深层解剖](docs/images/layers.jpg)
+Windows 用户也可以安装 `pywebview` 和 WebView2，运行 `python 03_engine/desktop_app.py` 打开独立窗口。预构建网页无需安装 Node.js、OpenSim 或 Blender。
 
-## 如何读数
+## 桌面上先试这三步
 
-| 界面指标 | 计算方法与适用范围 |
+1. **拆开一层。** 在亮白陶瓷与深色主题间切换。点「剥表层」或「仅深层」，用中英文检索肌肉，隐藏遮挡项或单独显示选中结构。
+2. **换一个方向调节。** 在静态体态下选中可调肌肉，点「缩短」「拉长」或拖动刻度。再打开「骨骼拖拽」，按住骨骼移动。V15 的双向调节会更新附近肌肉，受关节范围和锚点约束，目标未必可达。
+3. **比较两种姿态。** 底部选择中立、颈部回缩、侧向伸展或下颌开合，再拖动滑块。长度变化以中立位为参照，负值表示缩短，正值表示拉长。可用 `Ctrl+Z` 撤销编辑。
+
+## 六个标准动作
+
+![杠铃深蹲周期中点，右侧展示髋膝角度、焦点肌群左右激活估算和力矩残差](docs/images/desktop_exercise.png)
+
+打开「健身无氧」，选择**杠铃深蹲、杠铃硬拉、杠铃卧推、引体向上、俯身杠铃划船、站姿杠铃推举**。每段标准周期 3 秒，每个性别有 25 个采样帧。可按 0.25×、0.5× 或 1× 播放，也可以拖到一个位置比较两侧读数。
+
+图中是深蹲周期的 50%。左右差以右侧减去左侧计算，激活度差使用百分点。右侧同时列出关节残差和支撑余矩，可用于判断估算的平衡程度。
+
+- **结构长度**显示锚点距离或已匹配的肌腱单元长度。沙盒调节使用几何锚点。
+- **代偿紧张度**是启发式显示指标。长度变化不能直接推断肌力。
+- **OpenSim 4.5.2 主动发力**来自关键帧拟合和准静态求解。模型推算支撑力，未计运动惯性。未匹配的肌肉不估算激活度。六项动作只含标准轨迹，导入静态体态不会改写动作结果。
+
+## 手机触控
+
+<p align="center">
+  <img src="docs/images/mobile_touch.png" width="324" alt="竖屏触控版打开后直接显示标准中立位，顶部切换性别和拖骨，底部进入分层、肌群、动作或 JSON">
+</p>
+
+| 手势或入口 | 操作 |
 | --- | --- |
-| 结构长度 ΔL% | 100 ×（当前长度 / 中立长度 − 1）。正值表示拉长。128 个核心肌束由 OpenSim 4.5.2 沿模型路径点及包裹曲面计算肌腱肌肉单元长度。 |
-| 归一化纤维长 l̃、被动力 | l̃ 为纤维长与最优纤维长之比。Hill 型模型给出沿肌腱方向的被动分力（N）。「代偿紧张度」是可视化评分，不能按牛顿解读。 |
-| 主动发力 | 用模型重力、估计足底支撑、真实力臂与力长关系做有界最小二乘优化，输出激活度（0–100%）、主动肌力（N）与力矩残差（N·m）。残差越大，拟合越差。 |
-| 3D 解剖几何补齐 | 其余 541 件按男女各自骨架和锚点计算几何变化，含非收缩附属结构。未估算主动发力的肌肉显示为灰色，不能解读为零激活。 |
+| 单指拖动 | 旋转视角。打开「拖骨」后，按住目标骨段移动 |
+| 双指 | 捏合缩放，同时移动两指平移视角 |
+| 点选肌肉 | 拖动长度刻度，查看调节范围，隐藏或单独显示 |
+| 「动作」 | 点选后才下载对应分片，最近两项保留在内存中 |
+| 「JSON」与右上角设置 | 导入或复制体态、获取 AI 模板，切换主题与显示清晰度 |
 
-**适用边界**　男女共用通用 OpenSim 双模型，身高体重不会自动完成个体肌力标定。各帧按准静态条件求解，缺少实测地反力，未计惯性和座椅反力。尤其在腾空、落地和坐站阶段，请结合残差解读。颜色与力值仅供教学及模型探索，不能替代肌电、测力台或临床评估。
+触控版直接打开模型，支持横竖屏。四份 GLB 经过 Meshopt 压缩，从 16,713,204 字节降到 **3,421,312 字节（3.42 MB），缩小 79.5%**。这是几何资源的合计大小，不含 JavaScript 和动作数据。
 
-## 本地构建与 Windows 桌面端
+应用先交付 317 件骨架，再加载肌肉层，进度条按读取字节更新。Meshopt 解码器随站点提供。可用时，Cache Storage 保存核验过的模型和数据，重访可复用已读资源。禁用存储或缓存被清理后会重新请求。页面与脚本仍需可访问，缓存不保证完全离线运行。
 
-在 `04_viewer` 中执行 `npm run build` 生成 `dist/`。从仓库根目录运行 `python 03_engine/serve_viewer.py` 可预览构建结果（先关闭占用同一端口的开发服务）。Windows 安装 WebView2 运行时后，也可在 Python 环境中运行以下命令启动独立窗口。
+## 用 JSON 和 AI 调整体态
 
-~~~sh
-python -m pip install pywebview
-python 03_engine/desktop_app.py
-~~~
+![JSON 档案工作台预览头前引、双肩上提和骨盆前倾的四项改动](docs/images/desktop_sandbox.png)
+
+V16 工作台把本地编辑与 AI 辅助分开。你可以直接粘贴 JSON，也可以复制一份模板交给自己选用的 AI，收到结果后在页面内核对。查看器不自动调用 AI 服务。
+
+1. 桌面右侧点「复制 AI 模板」，默认使用通用体格与中立曲度。手机在「JSON」面板复制隐私模板。桌面另有「当前体态微调模板」，其中含当前体格和体态，分享前请确认内容。
+2. 要求 AI 仅返回需要调整的字段，数值使用目标绝对值。下例将双肩上提设为 8 毫米、骨盆前倾设为 5 度、头前引设为 6 毫米，可直接复制试用。
+
+```json
+{
+  "shoulders": {
+    "left": { "elevation_mm": 8 },
+    "right": { "elevation_mm": 8 }
+  },
+  "pelvis": { "anterior_tilt_deg": 5 },
+  "face_and_jaw": { "head_forward_shift_mm": 6 }
+}
+```
+
+3. 在「导入 / 粘贴 JSON」中选「基于当前叠加」，核对四项变化，再点「应用到 3D」。选择「完整替换」时，缺省字段按中立位补齐。查看活动范围提示，按需撤销或导出。
+4. 体格参数不会将整套网格按比例重塑。只用虚构数值参与公开讨论，不要向外部工具提交身份信息、影像或私人记录。
 
 ## 重新计算
 
-仅在调整参数或重新求解时需要此步骤。使用装有 OpenSim 4.5.2 Python 绑定的环境，在仓库根目录执行 `python -m pip install -r requirements.txt`。先用 `python -c "import opensim, scipy; print(opensim.__version__)"` 核对环境。
+[示例档案](02_profiles/my_body.example.json) 的身高、体重、肩宽和骨盆宽分别是 **170 cm、65 kg、40 cm 和 32 cm**。桌面示范体态在中立位上加入少量虚构偏移，便于观察变化。手机静态页只载入中立位。两端动作使用同一组标准求解结果。
 
-按各自授权取得下列原始资源，使用下列文件名。仓库只随附解剖目录和预计算结果，未打包 .osim 或 .mot 原件。
+- 用 `python -m pip install -r requirements.txt` 安装 Python 依赖。`python 03_engine/build_twin.py --data-only` 默认读取示例，重建桌面 `public/data/twin_data.json`。缺少两套外部模型或指定版本的 OpenSim 时，仅计算静态几何指标。
+- 如需重新生成力学数据，按[可选资源清单](01_raw_imaging/SimTK_下载清单.md)准备 OpenSim 4.5.2 环境、两套模型和六个标准 MOT。用同一环境依次运行 `python 03_engine/build_twin.py --data-only` 和 `python 03_engine/opensim_exercise_solver.py --data-only`。
+- `--profile` 可为静态脚本显式指定本地档案。处理自己的数据时配合 `--output-dir` 指向仓库外的独立目录。`.gitignore` 无法保护已经跟踪的文件。交互预览优先使用浏览器内的 JSON 工作台。
+- 拟合、求解与网页构建是三个步骤。桌面数据变化后重新构建桌面前端。手机分片还需单独更新，见[开发指南](AGENT_GUIDE.md)。
 
-~~~text
-_runtime/assets/
-├── simtk/
-│   ├── RajagopalLaiUhlrich2023.osim
-│   └── MoBL_ARMS_millard.osim
-└── opencap/
-    ├── opencap_4d5c3e_squat.mot
-    ├── opencap_4d5c3e_STS.mot
-    ├── opencap_4d5c3e_walk_1_25ms.mot
-    ├── opencap_4d5c3e_run_2_5ms.mot
-    ├── opencap_9eea5b_jump2.mot
-    └── opencap_4d5c3e_DJ.mot
-~~~
+## 从源码构建
 
-模型分别提供 80 和 50 个肌肉单元，映射到查看器后有 128 个唯一实算肌束。动捕文件来自公开会话 4d5c3eb1 和 9eea5bf0（会话标识前缀），动作映射见 [求解器](03_engine/opensim_exercise_solver.py)。请先备齐文件，避免用缺项结果覆盖演示。
+推荐 Node.js 22.12+ 或 24 和 npm。两端各有自己的依赖锁文件，均在仓库根目录运行。
 
-~~~sh
-python 03_engine/build_twin.py
-python 03_engine/opensim_exercise_solver.py
-~~~
+```sh
+npm --prefix 04_viewer ci
+npm --prefix 04_viewer run build
+npm --prefix 05_mobile_viewer ci
+npm --prefix 05_mobile_viewer run build
+```
 
-静态和动态结果分别写入 `04_viewer/public/data/twin_data.json` 与 `exercises_data.json`。核对终端双模型加载和六项动作完成提示，刷新页面或重新构建。
+要调试源码，可分别运行 `npm --prefix 04_viewer run dev` 和 `npm --prefix 05_mobile_viewer run dev`。端口与上面的预览命令相同，请先停止对应的预览进程。
 
-### 自定义档案与 AI 调参
+## 许可、来源与使用边界
 
-两个脚本优先读取 `02_profiles/my_body.json`，缺省时读取 [示范档案](02_profiles/my_body.example.json)。在独立的本地工作副本中，用 PowerShell 创建个人档案，已有文件时跳过复制。
-
-~~~powershell
-if (!(Test-Path 02_profiles/my_body.json)) {
-    Copy-Item 02_profiles/my_body.example.json 02_profiles/my_body.json
-}
-~~~
-
-对照 [Schema](02_profiles/body_profile.schema.json) 和 [Model-as-Code 调参指南](AGENT_GUIDE.md)，可让 AI 只生成需要修改的 JSON 字段，核对单位和方向后在本地应用。例如将 `face_and_jaw.head_forward_shift_mm` 增加 5，再执行两条重算命令，观察颈部变化。
-
-**隐私提醒**　个人档案受 .gitignore 保护，但重新生成的两个 JSON 已受 Git 跟踪，可能携带档案元数据及体态参数。请勿提交个人副本、报告、截图或影像。公开演示请从干净副本使用虚构档案重建。
-
-## 许可与致谢
-
-原创代码采用 MIT 许可。解剖网格及目录衍生自 [Z-Anatomy](https://github.com/Z-Anatomy/Models-of-human-anatomy) 与 BodyParts3D / DBCLS，经过分件、减面、形变和锚点提取，按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 署名并以相同方式共享。详见 [LICENSE](LICENSE)。
-
-感谢 [OpenSim](https://opensim.stanford.edu/)、Rajagopal、Lai、Uhlrich 和 MoBL-ARMS 模型作者，以及 [Stanford OpenCap](https://www.opencap.ai/) 提供的运动分析工具和公开示例。第三方模型与动捕数据按原作者条款使用。
+- 原创代码采用 **MIT**。解剖网格及相应衍生资产按 **CC BY-SA 4.0** 共享，保留 [Z-Anatomy](https://github.com/Z-Anatomy/Models-of-human-anatomy) 与 BodyParts3D / Database Center for Life Science (DBCLS) 署名。此处做了网格简化、分层、形态变换和压缩。详见 [LICENSE](LICENSE)。
+- 感谢 [OpenSim](https://opensim.stanford.edu/)、[OpenCap](https://www.opencap.ai/)、[Three.js](https://threejs.org/)、[meshoptimizer](https://github.com/zeux/meshoptimizer)、Blender、Vite 和 pywebview。查看[桌面第三方声明](04_viewer/public/THIRD_PARTY.txt)及[触控版第三方声明](05_mobile_viewer/public/THIRD_PARTY.txt)。外部模型和原始动作资源需按各自许可取得。
+- **仅供科普、科研学习和体态演示，不构成医疗诊断或治疗建议。** 示例姿态、负荷和力学估算不能作为个人训练处方、肌电测量或临床评估。

@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """
 本地高稳定性静态 Web 服务（禁用缓存，保证 Agent 调完模型刷新即见最新效果）
-监听 127.0.0.1:5178，托管 04_viewer/dist
 """
 
 import http.server
@@ -9,9 +8,9 @@ import socketserver
 import sys
 from pathlib import Path
 
-HOST = "127.0.0.1"
+HOST = "localhost"
 PORT = 5178
-DIST_DIR = Path(__file__).resolve().parent.parent / "04_viewer" / "dist"
+DIST_DIR = Path(__file__).resolve().parents[1] / "04_viewer" / "dist"
 
 
 class NoCacheHandler(http.server.SimpleHTTPRequestHandler):

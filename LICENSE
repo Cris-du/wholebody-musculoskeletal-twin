@@ -1,12 +1,12 @@
 # 双许可声明 (Dual Licensing)
 
-本仓库包含两部分资产，分别适用以下开源协议：
+本仓库中，原创代码和解剖网格分别适用以下开源协议。
 
 ---
 
 ## 1. 原创代码（MIT License）
 
-适用于本仓库中全部原创 Python / JavaScript / CSS / HTML 源代码（包括 `03_engine/`、`04_viewer/src/`、`02_profiles/*.json` 示例与 Schema、`AGENT_GUIDE.md`、`README.md` 等）。
+适用于本仓库中全部原创 Python / JavaScript / CSS / HTML 源代码（包括 `03_engine/`、`04_viewer/src/`、`05_mobile_viewer/src/`、`03_engine/app_icon_ceramic_v10.ico`、`02_profiles/*.json` 示例与 Schema、`AGENT_GUIDE.md`、`README.md` 等）。
 
 Copyright (c) 2026 Cris-du
 
@@ -32,7 +32,13 @@ SOFTWARE.
 
 ## 2. 衍生 3D 解剖网格资产（CC BY-SA 4.0）
 
-适用于 `04_viewer/public/models/*.glb`、`03_engine/app_icon_body.ico`（原创）之外的衍生解剖资产以及 `_runtime/assets/z_anatomy/zanatomy_catalog.json`：
+适用于 `04_viewer/` 和 `05_mobile_viewer/` 内 `public/models/`、`dist/models/` 下的解剖网格及其衍生资产，以及 `_runtime/assets/z_anatomy/zanatomy_catalog.json`。网格经简化、分层、形态调整及压缩。
 
-- 原始骨骼与肌肉解剖网格衍生自 **Z-Anatomy**（https://github.com/Z-Anatomy/Models-of-human-anatomy）与 **BodyParts3D / Database Center for Life Science (DBCLS)**，遵循 **CC BY-SA 4.0** 协议发布：https://creativecommons.org/licenses/by-sa/4.0/
+- 原始骨骼与肌肉解剖网格衍生自 **Z-Anatomy**（https://github.com/Z-Anatomy/Models-of-human-anatomy）与 **BodyParts3D / Database Center for Life Science (DBCLS)**，遵循 **CC BY-SA 4.0** 协议发布。https://creativecommons.org/licenses/by-sa/4.0/
 - 如需二次分发或修改上述 3D 解剖网格，请保留对 Z-Anatomy 与 BodyParts3D 的原始署名，并以相同协议（CC BY-SA 4.0）共享。
+
+---
+
+## 3. 第三方软件
+
+随构建产物分发的第三方组件保留各自的许可和署名。详见 `04_viewer/public/THIRD_PARTY.txt` 和 `05_mobile_viewer/public/THIRD_PARTY.txt`。

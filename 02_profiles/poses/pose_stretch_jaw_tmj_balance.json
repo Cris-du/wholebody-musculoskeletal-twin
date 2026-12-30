@@ -1,18 +1,10 @@
 {
   "pose_id": "stretch_jaw_tmj_balance",
-  "display_name": "拉伸方案 3：颅颌面（脸歪）对称松解 + 下颌中立导引",
-  "description": "模拟放松紧张侧咬肌/颞肌与枕下肌、轻度张口并向中线导引下颌骨，观察面部咀嚼肌与颈上段肌肉张力变化。",
+  "display_name": "下颌开合",
+  "description": "在对称位置模拟小幅张口，观察下颌与颈部连接。",
   "deltas": {
     "face_and_jaw": {
-      "cranial_roll_deg": 2.2,
-      "cranial_yaw_deg": 2.5,
-      "mandible_shift_x_mm": 3.0,
-      "mandible_roll_deg": 2.4,
-      "mandible_yaw_deg": 2.2,
-      "jaw_open_deg": 12.0,
-      "mouth_roll_deg": 2.0,
-      "eye_roll_deg": 1.2
-    },
-    "cervical_scale_to_neutral": 0.75
+      "jaw_open_deg": 10
+    }
   }
 }

@@ -392,3 +392,61 @@ def classify_region_and_layer(raw_name: str, center_y_norm: float, dist_from_cen
         layer = "mid" if dist_from_center_xz > 0.055 else "deep"
 
     return region, layer
+
+
+# Raw Z-Anatomy object names are also used by the renderer. Keep them unchanged.
+_BONES = {
+    "Anterior cells of ethmoid bone": "前筛小房", "Middle cells of ethmoid bone": "中筛小房",
+    "Posterior cells of ethmoid bone": "后筛小房",
+    "Anterior meniscotibial ligament (Lateral meniscus)": "外侧半月板胫骨前韧带",
+    "Anterior meniscotibial ligament (Medial meniscus)": "内侧半月板胫骨前韧带",
+    "Posterior meniscotibial ligament (Lateral meniscus)": "外侧半月板胫骨后韧带",
+    "Posterior meniscotibial ligament (Medial meniscus)": "内侧半月板胫骨后韧带",
+    "Articular disc of distal radio-ulnar joint": "桡尺远侧关节盘",
+    "Articular disc of temporomandibular joint": "颞下颌关节盘",
+    "Arytenoid cartilage": "杓状软骨", "Atlas (C1)": "寰椎", "Axis (C2)": "枢椎",
+    "Body of sternum": "胸骨体", "Calcaneus": "跟骨", "Capitate bone": "头状骨",
+    "Clavicle": "锁骨", "Coccyx": "尾骨", "Corniculate cartilage": "小角软骨",
+    "Cricoid cartilage": "环状软骨", "Cuboid bone": "骰骨", "Ethmoid bone": "筛骨",
+    "Femur": "股骨", "Fibula": "腓骨", "Frontal bone": "额骨", "Hamate bone": "钩骨",
+    "Hip bone": "髋骨", "Humerus": "肱骨", "Hyoid bone": "舌骨", "Incus": "砧骨",
+    "Inferior nasal concha bone": "下鼻甲", "Intermediate cuneiform bone": "中间楔骨",
+    "Lacrimal bone": "泪骨", "Lateral cuneiform bone": "外侧楔骨", "Lateral meniscus": "外侧半月板",
+    "Lateral process of nasal septal cartilage": "鼻中隔软骨外侧突", "Lunate bone": "月骨",
+    "Major alar cartilage": "大翼软骨", "Malleus": "锤骨", "Mandible": "下颌骨",
+    "Manubrium of sternum": "胸骨柄", "Maxilla": "上颌骨", "Medial cuneiform bone": "内侧楔骨",
+    "Medial meniscus": "内侧半月板", "Nasal bone": "鼻骨", "Nasal septal cartilage": "鼻中隔软骨",
+    "Navicular bone": "足舟骨", "Occipital bone": "枕骨", "Palatine bone": "腭骨",
+    "Parietal bone": "顶骨", "Patella": "髌骨", "Pisiform bone": "豌豆骨",
+    "Pubic symphysis": "耻骨联合", "Radius": "桡骨", "Sacrum": "骶骨", "Scaphoid bone": "手舟骨",
+    "Scapula": "肩胛骨", "Sesamoid bones of foot": "足籽骨", "Sinus of frontal bone": "额窦",
+    "Sinus of sphenoid bone": "蝶窦", "Sphenoid bone": "蝶骨", "Stapes": "镫骨", "Talus": "距骨",
+    "Temporal bone": "颞骨", "Thyroid cartilage": "甲状软骨", "Tibia": "胫骨",
+    "Trapezium bone": "大多角骨", "Trapezoid bone": "小多角骨", "Triquetrum bone": "三角骨",
+    "Ulna": "尺骨", "Vomer": "犁骨", "Xiphoid process": "剑突", "Zygomatic bone": "颧骨",
+}
+for i, number in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split(), 1):
+    _BONES[f"{number.title()} rib"] = f"第{i}肋"
+    _BONES[f"Costal cartilage of {number} rib"] = f"第{i}肋软骨"
+    if i <= 5:
+        _BONES[f"{number.title()} metacarpal bone"] = f"第{i}掌骨"
+        _BONES[f"{number.title()} metatarsal bone"] = f"第{i}跖骨"
+        for part, label in [("Proximal", "近节"), ("Middle", "中节"), ("Distal", "远节")]:
+            _BONES[f"{part} phalanx of {number} finger of hand"] = f"第{i}指{label}指骨"
+            _BONES[f"{part} phalanx of {number} finger of foot"] = f"第{i}趾{label}趾骨"
+for jaw, label in [("Upper", "上颌"), ("Lower", "下颌")]:
+    for tooth, name in [("canine", "尖牙"), ("medial incisor", "中切牙"), ("lateral incisor", "侧切牙"),
+                        ("first molar tooth", "第一磨牙"), ("second molar tooth", "第二磨牙"),
+                        ("first premolar", "第一前磨牙"), ("second premolar", "第二前磨牙")]:
+        _BONES[f"{jaw} {tooth}"] = label + name
+
+
+def bone_name_zh(raw_name: str) -> str:
+    side = {".l": "左", ".r": "右"}.get(raw_name[-2:], "")
+    name = raw_name[:-2] if side else raw_name
+    if name.startswith("Intervertebral disc "):
+        return name.split()[-1] + " 椎间盘"
+    if name.startswith("Vertebra "):
+        code = name.split()[-1]
+        return f"第{code[1:]}{'颈胸腰'['CTL'.index(code[0])]}椎"
+    return side + _BONES[name]

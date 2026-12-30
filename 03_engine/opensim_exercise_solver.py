@@ -1,55 +1,45 @@
 # -*- coding: utf-8 -*-
-"""
-Stanford OpenCap 真实开源动捕 (.mot) + OpenSim 4.5.2 双核心生物力学求解引擎
-- 100% 采用 Stanford NMBL OpenCap 公开真实真人实验动捕数据（.mot，36 自由度全关节角），彻底告别手写模拟轨迹！
-- 包含 6 项经典真实动捕动作：
-  1. 徒手深蹲 (Stanford OpenCap Squat)
-  2. 坐-站起立 (Stanford OpenCap Sit-to-Stand)
-  3. 正常步行 (Stanford OpenCap Walking 1.25 m/s)
-  4. 慢跑步态 (Stanford OpenCap Running 2.5 m/s)
-  5. 垂直纵跳 (Stanford OpenCap Vertical Jump)
-  6. 双腿跳深缓冲 (Stanford OpenCap Drop Jump)
-- 将每一帧真实 OpenCap 36 自由度关节角直接注入本机 OpenSim 4.5.2 (RajagopalLaiUhlrich2023.osim + MoBL_ARMS_millard.osim)，
-  真实求解含 Via-points 与 Wrapping 包裹曲面的核心肌群长度变化 ΔL% 与归一化肌纤维长 l_tilde！
-"""
+"""V11 • fitted strength trajectories and independent OpenSim quasi-static estimates."""
 
+import argparse
 import json
 import math
 import os
 import sys
-from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Tuple
 
 import numpy as np
 
-ENGINE_DIR = Path(__file__).resolve().parent.parent / "03_engine"
+ENGINE_DIR = Path(__file__).resolve().parent
 if str(ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(ENGINE_DIR))
 
-from anatomy_attachments import sanitize_muscle_segments
+from anatomy_attachments import prepare_catalog
 from build_twin import (
-    mat_to_quat,
+    mat_to_quat, REST_JOINTS, jaw_transform, mesh_joints, rigid_lengths,
     CATALOG_PATH,
-    PROFILE_PATH,
+    PROFILE_PATH, ASSETS_DIR, SIMTK_DIR,
     VIEWER_DATA_DIR,
-    VIEWER_DIST_DATA_DIR,
     build_neutral_profile,
-    compute_bone_deltas,
-    euler_anat,
     rot_x,
     rot_y,
     rot_z,
     solve_skeleton,
 )
 
-SIMTK_DIR = Path(__file__).resolve().parent.parent / "_runtime" / "assets" / "simtk"
-OPENCAP_DIR = Path(__file__).resolve().parent.parent / "_runtime" / "assets" / "opencap"
 
 
 # ============================================================
 # OpenSim 4.5.2 真实双核肌骨模型封装
 # ============================================================
+PLATE_RADIUS=.225
+# Body-fixed grasp stations. The hand frames of the two models differ.
+PALM=(0.,-.062,0.)
+
+def hinge_fraction(r):
+    return .5+.5*math.cos(r["time"]*(2*math.pi/3))
+
 def shoulder_angles(row,side):
     # Rajagopal Z-X-Y to MoBL plane/elevation/axial rotation.
     # Work in the right-arm frame, reflecting the left arm.
@@ -60,18 +50,6 @@ def shoulder_angles(row,side):
     base=rot_y(plane)@rot_x(-elevation)@rot_y(-plane)
     twist=base.T@R
     return plane,elevation,math.degrees(math.atan2(twist[0,2],twist[0,0]))
-
-
-def canonical_row(row):
-    result=dict(row)
-    for side in "lr":
-        key="arm_add_"+side
-        angle=row.get(key,0)
-        if abs(angle)>90:
-            result[key]=math.copysign(180,angle)-angle
-            for k in ("arm_flex_","arm_rot_"):
-                result[k+side]=row[k+side]%360-180
-    return result
 
 
 class OpenSimBiomechEngine:
@@ -88,16 +66,28 @@ class OpenSimBiomechEngine:
     def _init_models(self):
         try:
             import opensim as osim
+            osim.Logger.removeFileSink()
             osim.Logger.setLevelString("error")
         except Exception as e:
             print(f"[WARN] OpenSim 不可用: {e}")
             return
 
+        if not SIMTK_DIR.is_dir():
+            return
         orig_cwd = os.getcwd()
         try:
             os.chdir(str(SIMTK_DIR))
             if (SIMTK_DIR / "RajagopalLaiUhlrich2023.osim").exists():
                 self.lower_model = osim.Model("RajagopalLaiUhlrich2023.osim")
+                # The assembler enforces coordinate ranges even for unlocked states.
+                # Extend the non-actuated walking arms in memory, never edit the .osim.
+                for side in "lr":
+                    for prefix in ("arm_flex_", "arm_rot_"):
+                        coord=self.lower_model.updCoordinateSet().get(prefix+side)
+                        coord.setRangeMin(-math.pi)
+                        coord.setRangeMax(math.pi)
+                for side in ("l","r"):
+                    self.lower_model.updCoordinateSet().get("subtalar_angle_"+side).setDefaultLocked(False)
                 self.lower_state = self.lower_model.initSystem()
                 self.lower_model.realizePosition(self.lower_state)
                 self.lower_neutral_lm = self._sample_muscles(self.lower_model, self.lower_state)
@@ -129,99 +119,526 @@ class OpenSimBiomechEngine:
     def _sample_muscles(self, model, state):
         return {m.getName(): m.getLength(state) for m in model.getMuscles()}
 
-    def _solve(self, model, st, coords, ref, support=False, flight=False, vertical=None):
-        """Virtual work at fixed local contact points, vertical support only.
-        Millard equilibrium at minimum activation, frozen lengths in static optimization.
-        """
-        from scipy.optimize import lsq_linear
+    def lower_state_for(self,row,kind):
         import opensim as osim
-        model.assemble(st)
-        model.realizePosition(st)
-        mass = model.getTotalMass(st)
-        contacts = []
-        if support and not flight:
-            feet = [model.getBodySet().get("calcn_"+k) for k in "lr"]
-            com = model.calcMassCenterPosition(st)
-            origins = [f.getPositionInGround(st) for f in feet]
-            # Load share from lateral COM, suppress elevated swing foot.
-            dz = origins[0].get(2)-origins[1].get(2)
-            left = np.clip((com.get(2)-origins[1].get(2))/dz,0,1) if abs(dz)>0.01 else .5
-            height = np.array([min(f.findStationLocationInGround(st,osim.Vec3(x,0,0)).get(1)
-                                   for x in (0,.18)) for f in feet])
-            weights = np.maximum([left,1-left],.001)*np.exp(-(height-height.min())/.015)
-            for f,w in zip(feet,weights/weights.sum()):
-                local = model.getGround().findStationLocationInAnotherFrame(st,osim.Vec3(com.get(0),0,com.get(2)),f)
-                contacts.append((f,osim.Vec3(float(np.clip(local.get(0),0,.18)),0,0),w))
+        m=self.lower_model
+        st=osim.State(self.lower_state)
+        for c in m.getCoordinateSet():
+            k=c.getName()
+            if k not in row or c.getLocked(st) or k.endswith("_beta"):
+                continue
+            v=float(row[k])
+            if k in ("pelvis_tx","pelvis_ty","pelvis_tz"):
+                c.setValue(st,v,False)
+            elif k.startswith(("arm_flex_","arm_rot_")) and kind:
+                # The walking model's default 90° coordinate bound cuts off
+                # overhead elevation. Only unlock this state of the rigid arm.
+                c.setClamped(st,False)
+                c.setValue(st,math.radians(v),False)
+            else:
+                self._set_coord_deg(m,st,k,v)
+        m.assemble(st)
+        m.realizePosition(st)
+        return st
 
-        def potential():
+    _reach=.030
+
+    def _center_bar(self,row):
+        # The loaded shaft is centred across the stance. Fit the two
+        # near-straight arms to this line, rather than translating the whole
+        # weight sideways when a tilted thorax displaces the shoulders.
+        m=self.lower_model
+        st=self.lower_state_for(row,"deadlift")
+        mat=m.getBodySet().get("torso").getTransformInGround(st).R()
+        axis=np.array([mat.get(2,j) for j in range(3)])
+        for _ in range(3):
+            st=self.lower_state_for(row,"deadlift")
+            hands=self._grip_points(st,row,"deadlift")
+            for (b,p),side,sign in zip(hands,"lr",(-1.,1.)):
+                dz=.242*sign-b.findStationLocationInGround(st,p).get(2)
+                R=rot_z(row["arm_flex_"+side])@rot_x(row["arm_add_"+side])@rot_y(row["arm_rot_"+side])
+                a=-R[:,1]
+                b=-(R@rot_z(row["elbow_flex_"+side]))[:,1]
+                v=.291*a+.344*b
+                pole=a-unit(v)*(unit(v)@a)
+                goal=unit(v+dz*axis*[1.,1.,sign])*.6348
+                q=arm_angles(*elbow_ik(goal,pole,.291,.344))
+                for k,x in zip(("arm_flex","arm_add","arm_rot","elbow_flex"),q):row[k+"_"+side]=float(x)
+
+    def _floor_grasp(self,row):
+        # Solve the anterior excursion of the shoulder girdle for the
+        # lift-off frame. The ground reaction on the plate is already zero.
+        self._reach=0.
+        st=self.lower_state_for(row,"deadlift")
+        v=self.lower_model.getBodySet().get("torso").getTransformInGround(st).R().get(1,0)
+        h=np.mean([b.findStationLocationInGround(st,p).get(1)
+                   for b,p in self._grip_points(st,row,"deadlift")])
+        self._reach=float((PLATE_RADIUS-h)/v)
+        if abs(self._reach)>.055:
+            raise ArithmeticError("Grip out of reach at lift-off")
+
+    def _upper_state(self,row,side):
+        import opensim as osim
+        m=self.arm_model
+        st=osim.State(self.arm_state)
+        cs=["elv_angle","shoulder_elv","shoulder_rot","elbow_flexion","pro_sup","flexion","deviation"]
+        angles=[*shoulder_angles(row,side),row.get("elbow_flex_"+side,8),
+                row.get("pro_sup_"+side,90.)-90.,row.get("wrist_flex_"+side,0),row.get("wrist_dev_"+side,0)]
+        for k,v in zip(cs,angles):
+            self._set_coord_deg(m,st,k,v)
+        m.assemble(st)
+        m.realizePosition(st)
+        # Rajagopal and MoBL do not share a pronation zero. In MoBL fit
+        # the hand radial axis to the projected transverse overhand grip.
+        # Rotation about the radioulnar joint gives a sinusoidal projection.
+        if "time" in row:
+            hand=m.getBodySet().get("hand")
+            def proj(a):
+                self._set_coord_deg(m,st,"pro_sup",a)
+                m.realizePosition(st)
+                return -hand.getTransformInGround(st).R().get(2,0)
+            x,y,z=proj(-90),proj(0),proj(90)
+            angles[4]=float(np.clip(math.degrees(math.atan2(z-x,2*y-x-z)),-90.,90.))
+            self._set_coord_deg(m,st,"pro_sup",angles[4])
+            m.assemble(st)
+            m.realizePosition(st)
+        return st,cs,angles
+
+    def _grip_points(self,st,row,kind):
+        """Use one line of action for whole-body balance and both arm solves.
+
+        Align neutral GH centres. Transfer the MoBL shoulder excursion and
+        palm vector to the thorax, reflect on the left, then close the grip
+        on a common transverse shaft. Freeze material stations for virtual work.
+        """
+        import opensim as osim
+        m=self.lower_model
+        bodies=m.getBodySet()
+        torso=bodies.get("torso").getTransformInGround(st).R()
+        R=np.array([[torso.get(i,j) for j in range(3)] for i in range(3)])
+        def hand(name,side):return bodies.get(name+"_"+side)
+        if kind in (None,"squat"):
+            return [(hand("hand",s),osim.Vec3(0.,-.075,0.)) for s in "lr"]
+        b=self.arm_model.getBodySet()
+        origin=b.get("humerus").getPositionInGround(self.arm_state).to_numpy()
+        xyz=[]
+        ctx=[]
+        for side,mirror in (("l",np.array([1.,1.,-1.])),("r",np.ones(3))):
+            sm,_,_=self._upper_state(row,side)
+            palm=b.get("hand").findStationLocationInGround(sm,osim.Vec3(0.,-.079,0.) if kind=="deadlift" else osim.Vec3(*PALM)).to_numpy()
+            shoulder=hand("humerus",side).getPositionInGround(st).to_numpy()
+            if kind=="deadlift":
+                shoulder=shoulder+R[:,0]*self._reach*hinge_fraction(row)
+            xyz.append(shoulder+R@((palm-origin)*mirror))
+            ctx.append((side,mirror,sm,shoulder))
+        mid=np.mean(xyz,axis=0)
+        self._grip_local={}
+        self._grip_closure=[]
+        self._raj_offset=[]
+        result=[]
+        for pt,(side,mirror,sm,shoulder) in zip(xyz,ctx):
+            fixed=np.array([*mid[:2],pt[2]])
+            self._grip_closure.append(round(float(np.linalg.norm(pt-fixed)*1000),3))
+            target=origin+(R.T@(fixed-shoulder))*mirror
+            local=self.arm_model.getGround().findStationLocationInAnotherFrame(
+                sm,osim.Vec3(*target),b.get("hand"))
+            self._grip_local[side]=tuple(local.to_numpy())
+            h=hand("hand",side)
+            raw=h.findStationLocationInGround(st,osim.Vec3(0.,-.075,0.)).to_numpy()
+            self._raj_offset.append(np.round((fixed-raw)*1000,3).tolist())
+            result.append((h,m.getGround().findStationLocationInAnotherFrame(st,osim.Vec3(*fixed),h)))
+        return result
+
+    def balance_pose(self,row,kind):
+        """Rotate about the planted ankles or suspension axis until the
+        gravity line lies within the support region. No muscle outputs enter
+        the pose fit. The bench reactions are resolved separately.
+        """
+        if kind=="bench":
+            return
+        for _ in range(5):
+            st=self.lower_state_for(row,kind)
+            self.reactions(st,kind,SPECS[kind][1],row)
+            stations=self.diagnostics["stations"]
+            com=self.lower_model.calcMassCenterPosition(st).to_numpy()
+            if kind=="pullup":
+                dx=self.diagnostics["support_moment_nm"][0]/(BODY_KG*GRAVITY)
+                dy=np.mean([x["xyz_m"][1] for x in stations])-com[1]
+                if abs(dx)<.00003:
+                    break
+                row["pelvis_tilt"]-=math.degrees(math.atan2(dx,dy))
+            else:
+                external=[x for x in stations if x["vertical_n"]<0]
+                xy=(BODY_KG*com[:2]-sum(np.array(x["xyz_m"][:2])*x["vertical_n"]/GRAVITY
+                     for x in external))/(BODY_KG+SPECS[kind][1])
+                center=np.mean([self.lower_model.getBodySet().get("calcn_"+s).getPositionInGround(st).get(0)
+                                for s in "lr"])
+                # Soft margin near heel and metatarsal heads.
+                dx=xy[0]-center
+                err=dx-np.clip(dx,.018,.166)
+                if abs(err)<.00003:
+                    break
+                ankle_y=self.lower_model.getBodySet().get("talus_l").getPositionInGround(st).get(1)
+                d=math.degrees(math.atan2(err,xy[1]-ankle_y))
+                row["pelvis_tilt"]+=d
+                for side in "lr":
+                    row["ankle_angle_"+side]-=d
+
+    def plant(self,row,kind):
+        """Fit heel spacing, sole orientation and two-foot contact before
+        computing ground reactions. Subtalar joints are prescribed by the
+        floor, not driven by a fitted muscle or an artificial activation.
+        """
+        if kind not in STANCE:
+            return
+        from scipy.optimize import least_squares
+        import opensim as osim
+        m=self.lower_model
+        st=self.lower_state_for(row,kind)
+        names=("hip_flexion","hip_adduction","hip_rotation","knee_angle","ankle_angle","subtalar_angle")
+        keys=[k+"_"+s for s in "lr" for k in names]
+        cs=[m.getCoordinateSet().get(k) for k in keys]
+        f=[m.getBodySet().get("calcn_"+s) for s in "lr"]
+        x0=np.array([row[k] for k in keys])
+        sd=np.tile([1.2,8.,8.,1.8,5.,6.],2)
+        xmin=np.maximum(np.rad2deg([c.getRangeMin() for c in cs]),x0-3*sd)
+        xmax=np.minimum(np.rad2deg([c.getRangeMax() for c in cs]),x0+3*sd)
+        local=osim.Vec3(.045,-.012,0.)
+        def fun(x):
+            for c,v in zip(cs,np.radians(x)):
+                c.setValue(st,v,False)
+            m.realizePosition(st)
+            e=[]
+            feet=[]
+            for b,sign in zip(f,(-1,1)):
+                r=b.getTransformInGround(st).R()
+                v=b.findStationLocationInGround(st,local).to_numpy()
+                feet.append(v)
+                yaw=math.atan2(r.get(2,0),r.get(0,0))
+                e.extend([(v[2]-sign*STANCE[kind])/.0007,r.get(1,0)/.001,r.get(1,2)/.001,
+                          (math.degrees(yaw)-sign*(12 if kind=="squat" else 8 if kind=="deadlift" else 4))/2.])
+            e.extend((feet[0][:2]-feet[1][:2])/[.002,.0006])
+            if kind=="bench":
+                y=m.getBodySet().get("pelvis").findStationLocationInGround(st,osim.Vec3(-.147,0.,0.)).get(1)
+                e.append(((feet[0][1]+feet[1][1])*.5-y+BENCH_Y)/.0006)
+            return np.r_[e,(x-x0)/sd]
+        res=least_squares(fun,np.clip(x0,xmin,xmax),bounds=(xmin,xmax),max_nfev=24)
+        for key,x in zip(keys,res.x):row[key]=float(x)
+
+    def root_translation(self,row,kind):
+        """World placement from the assembled whole-body model, in metres."""
+        import opensim as osim
+        if kind=="deadlift" and row["time"]==0:
+            self._reach=.030
+        self.plant(row,kind)
+        self.balance_pose(row,kind)
+        s=self.lower_state_for(row,kind)
+        bodies=self.lower_model.getBodySet()
+        def pt(k,x,y,z):
+            return bodies.get(k).findStationLocationInGround(s,osim.Vec3(x,y,z)).to_numpy()
+        feet=np.array([pt("calcn_"+k,.045,-.012,0) for k in "lr"])
+        if kind=="pullup":
+            hand=np.mean([f.findStationLocationInGround(s,p).to_numpy() for f,p in self._grip_points(s,row,kind)],axis=0)
+            dx,dy=-hand[0],HANG_Y-hand[1]
+        elif kind=="bench":
+            dx,dy=-pt("pelvis",0,0,0)[0],BENCH_Y-pt("pelvis",-.147,0,0)[1]
+        else:
+            dx,dy=-feet[:,0].mean(),-feet[:,1].min()
+        row["pelvis_tx"]+=float(dx)
+        row["pelvis_ty"]+=float(dy)
+        if kind=="deadlift":
+            self._center_bar(row)
+            if row["time"]==0:
+                self._floor_grasp(row)
+
+    def reactions(self,st,kind,kg,row):
+        """Signed kg at body-fixed stations. Positive values act downwards.
+        The loads are frozen during the virtual displacement, including CoP.
+        """
+        import opensim as osim
+        m=self.lower_model
+        b=m.getBodySet()
+        mass=BODY_KG if kind else m.getTotalMass(st)
+        com=m.calcMassCenterPosition(st).to_numpy()
+        def point(name,v):
+            return b.get(name),osim.Vec3(*v)
+        def world(p):
+            return p[0].findStationLocationInGround(st,p[1]).to_numpy()
+        def contact(p,y=0.,dz=0.):
+            # Contact station at the pad/ground plane, defined once per frame.
+            x,_,z=world(p)
+            return (p[0],m.getGround().findStationLocationInAnotherFrame(
+                 st,osim.Vec3(float(x),y,float(z+dz)),p[0]))
+        hands=self._grip_points(st,row,kind)
+        loads=[]
+        arm_kg=[0.,0.]
+        if kind=="pullup":
+            z1,z2=[world(p)[2] for p in hands]
+            if abs(z1-z2)<.05:
+                raise ValueError("Collapsed pull-up grip")
+            fraction=float(np.clip((com[2]-z2)/(z1-z2),0,1))
+            arm_kg=[-mass*fraction,-mass*(1-fraction)]
+            loads=[(*p,w) for p,w in zip(hands,arm_kg)]
+        else:
+            if kind=="squat":
+                loads=[(*point("torso",(-.062,.413,0.)),kg)]
+            elif kg:
+                arm_kg=[kg/2.,kg/2.]
+                loads=[(*p,w) for p,w in zip(hands,arm_kg)]
+            total=mass+kg
+            combined=(mass*com+sum(world((f,p))*w for f,p,w in loads))/total
+            feet=[point("calcn_"+k,(.07,-.012,0.)) for k in "lr"]
+            if kind=="bench":
+                # The bench takes the upper-body load. Only the distal leg weight
+                # is supported at each foot, from its sagittal moment about the hip.
+                for side,foot in zip("lr",feet):
+                    hip=world(point("femur_"+side,(0.,0.,0.)))[0]
+                    moment=0.
+                    for name in ("femur","patella","tibia","talus","calcn","toes"):
+                        segment=b.get(name+"_"+side)
+                        moment+=segment.getMass()*mass/m.getTotalMass(st)*(
+                            world((segment,segment.getMassCenter()))[0]-hip)
+                    loads.append((*contact(foot),-max(0.,moment/(world(foot)[0]-hip))))
+                pads=[point("pelvis",(-.147,0.,0.)),point("torso",(-.10,.365,0.))]
+                remain=mass+sum(w for f,p,w in loads)
+                mx=mass*com[0]+sum(w*world((f,p))[0] for f,p,w in loads)
+                x1,x2=[world(p)[0] for p in pads]
+                back=float(np.clip((mx-remain*x1)/(x2-x1),0,remain))
+                # Move the centre of pressure laterally within the pad to
+                # balance the off-axis component of an asymmetric posture.
+                mz=mass*com[2]+sum(w*world((f,p))[2] for f,p,w in loads)
+                dz=np.clip((mz-(remain-back)*world(pads[0])[2]-back*world(pads[1])[2])/remain,-.12,.12)
+                loads.extend([(*contact(pads[0],BENCH_Y,dz),back-remain),
+                              (*contact(pads[1],BENCH_Y,dz),-back)])
+            else:
+                # Project the combined body + bar CoP onto the two foot segments.
+                supports=[]
+                for f,p in feet:
+                    local=m.getGround().findStationLocationInAnotherFrame(st,
+                        osim.Vec3(float(combined[0]),0.,f.getPositionInGround(st).get(2)),f)
+                    supports.append(contact((f,osim.Vec3(float(np.clip(local.get(0),0.,.19)),-.012,0.))))
+                z1,z2=[world(p)[2] for p in supports]
+                fraction=float(np.clip((combined[2]-z2)/(z1-z2),0,1))
+                loads.extend([(*supports[0],-total*fraction),(*supports[1],-total*(1-fraction))])
+        balance=mass*com+sum(w*world((f,p)) for f,p,w in loads)
+        self.diagnostics=dict(boundary=boundary(kind),load_kg=kg if kind!="pullup" else mass,
+            stations=[dict(body=f.getName(),xyz_m=world((f,p)).round(6).tolist(),vertical_n=round(-w*GRAVITY,4))
+                      for f,p,w in loads],
+            imbalance_n=round(float((mass+sum(w for f,p,w in loads))*GRAVITY),6),
+            support_moment_nm=[round(float(balance[i]*GRAVITY),3) for i in (0,2)],
+            arm_kg=arm_kg,clamps=[],residuals_nm=[])
+        if kind=="deadlift":
+            self.diagnostics["reach_mm"]=round(1000*self._reach*hinge_fraction(row),4)
+        if kind in STANCE:
+            self.diagnostics["soles"]=[]
+            for f,_ in feet:
+                R=f.getTransformInGround(st).R()
+                v=f.findStationLocationInGround(st,osim.Vec3(.045,-.012,0.)).to_numpy()
+                self.diagnostics["soles"].append([*v.round(6).tolist(),round(R.get(1,0),6),round(R.get(1,2),6)])
+        if kind and kind!="squat":
+            self.diagnostics.update(closure_mm=self._grip_closure,raj_to_grip_mm=self._raj_offset)
+        return mass,loads,arm_kg
+
+    def _system(self,model,st,coords,ref,mass,loads,vertical,contacts=()):
+        """Virtual work with the same coupled coordinates for fibre paths and loads."""
+        muscles=list(model.getMuscles())
+        # Separate gravity, external work and contact lever arms for audit.
+        # An opposing pair of transverse forces along heel and forefoot can
+        # transmit a free yaw moment, with no resultant horizontal force.
+        free_yaw,pressure=[],[]
+        if contacts and model is self.lower_model:
+            import opensim as osim
+            for b,p,direction in contacts:
+                x,_,z=b.findStationLocationInGround(st,p).to_numpy()
+                # Opposed lateral CoP offsets, no net change to support torque.
+                pressure.append((b,*[model.getGround().findStationLocationInAnotherFrame(
+                    st,osim.Vec3(x,0.,z+dz),b) for dz in (.03,-.03)]))
+                free_yaw.append((b,*[model.getGround().findStationLocationInAnotherFrame(
+                    st,osim.Vec3(x+dx,0.,z),b) for dx in (.06,-.06)]))
+        # Wrapping is history dependent near a cylinder tangency. Start
+        # both perturbations at the assembled centre, never at the preceding
+        # perturbed length. Keep the activation solve on the original state.
+        import opensim as osim
+        model.realizePosition(st)
+        lengths=np.array([m.getLength(st) for m in muscles])
+        def sample(st):
             model.assemble(st)
             model.realizePosition(st)
-            com = model.calcMassCenterPosition(st)
-            y = com.get(1) if vertical is None else sum(vertical[i]*com.get(i) for i in range(3))
-            return mass*9.80665*(y-sum(w*f.findStationLocationInGround(st,p).get(1) for f,p,w in contacts))
-
-        cs = [model.getCoordinateSet().get(k) for k in coords]
-        torque = []
-        h = 1e-5
-        for coord in cs:
-            q = coord.getValue(st)
-            coord.setValue(st,q+h,False)
-            plus = potential()
-            coord.setValue(st,q-h,False)
-            torque.append((plus-potential())/(2*h))
-            coord.setValue(st,q,False)
-        model.assemble(st)
-        muscles = list(model.getMuscles())
+            v=mass*model.calcMassCenterPosition(st).to_numpy()
+            y=[np.dot(vertical,body.findStationLocationInGround(st,p).to_numpy()) for body,p,w in loads]
+            yaw=sum(s*(b.findStationLocationInGround(st,a).get(2)-
+                    b.findStationLocationInGround(st,c).get(2))/.12 for s,(b,a,c) in zip((1.,-1.),free_yaw))
+            roll=sum(s*(b.findStationLocationInGround(st,a).get(1)-
+                    b.findStationLocationInGround(st,c).get(1))/.06 for s,(b,a,c) in zip((1.,-1.),pressure))
+            potential=GRAVITY*np.dot(vertical,v)
+            station=sum(np.dot(direction,body.findStationLocationInGround(st,p).to_numpy())
+                        for body,p,direction in contacts)
+            return np.array([potential,station,yaw,roll,*y]+[m.getLength(st) for m in muscles])
+        cs=[model.getCoordinateSet().get(k) for k in coords]
+        deriv=[]
+        wrap=[]
+        h=1.e-5
+        for c in cs:
+            q=c.getValue(st)
+            def delta(direction):
+                probe=osim.State(st)
+                c.setValue(probe,q+direction*h,False)
+                return sample(probe)
+            plus,minus=delta(1.),delta(-1.)
+            deriv.append((plus-minus)/(2*h))
+            wrap.append(np.maximum(abs(plus[-len(lengths):]-lengths),abs(minus[-len(lengths):]-lengths))>h)
+        deriv=np.array(deriv)
+        arm_ext=deriv[:,4:4+len(loads)]
+        torque=deriv[:,0]+arm_ext@np.array([GRAVITY*w for _,_,w in loads])
+        contact,yaw,arms=deriv[:,1],deriv[:,2],-deriv[:,4+len(loads):]
+        model.realizePosition(st)
+        # A path wrapping transition can jump between +/-h. Re-evaluate the
+        # affected moment arm directly with Simbody instead of clipping it.
+        for i,j in np.argwhere((np.abs(arms)>1.)|np.asarray(wrap)):
+            native=muscles[j].computeMomentArm(st,cs[i])
+            if not math.isfinite(native) or abs(native)>1.:
+                raise ArithmeticError("Invalid moment arm "+muscles[j].getName())
+            self.diagnostics.setdefault("wrap_rechecks",[]).append(
+                [cs[i].getName(),muscles[j].getName(),round(float(arms[i,j]),6),round(native,6)])
+            arms[i,j]=native
         for m in muscles:
             m.setActivation(st,0)
         model.equilibrateMuscles(st)
         model.realizeDynamics(st)
-        arms = np.array([[m.computeMomentArm(st,q) for m in muscles] for q in cs])
-        cap = np.array([m.getMaxIsometricForce()*m.getActiveForceLengthMultiplier(st)*m.getCosPennationAngle(st) for m in muscles])
-        passive = np.array([max(0,m.getPassiveFiberForceAlongTendon(st)) for m in muscles])
-        # One Nm residual costs as much as one fully activated muscle.
-        fit = lsq_linear(np.vstack([arms*cap,np.eye(len(cap))]),
-                         np.r_[torque-arms@passive,np.zeros(len(cap))], bounds=(0,1),method="bvls")
+        cap=np.array([m.getMaxIsometricForce()*m.getActiveForceLengthMultiplier(st)*
+                      m.getCosPennationAngle(st) for m in muscles])
+        passive=np.array([max(0,m.getPassiveFiberForceAlongTendon(st)) for m in muscles])
+        return dict(model=model,state=st,muscles=muscles,ref=ref,A=arms*cap,
+                    b=torque-arms@passive,contact=contact,cap=cap,passive=passive,yaw=yaw,roll=deriv[:,3],
+                    cs=coords,gravity=deriv[:,0],stations=arm_ext,torque=torque,passive_t=arms@passive)
+
+    def _solve_systems(self,systems,link=None,normal=0.):
+        """Static recruitment with one optional bilateral contact constraint.
+
+        Contact reactions have equal magnitude, opposite directions and a
+        common line of action. They do no virtual work on allowed motions.
+        The vertical load stays fixed. No grip force is measured.
+        """
+        from scipy.linalg import block_diag
+        from scipy.optimize import lsq_linear
+        A=block_diag(*(x["A"] for x in systems))
+        b=np.concatenate([x["b"] for x in systems])
+        n=A.shape[1]
+        low,high=np.zeros(n),np.ones(n)
+        if link:
+            # Minimum-norm regularization in units of mean contact normal load.
+            # This is not a friction test. Report the signed reaction in N.
+            A=np.column_stack([A,normal*np.concatenate([x["contact"] for x in systems])])
+            low,high=np.r_[low,-np.inf],np.r_[high,np.inf]
+        yaw_bound=0.
+        if link=="foot_shear_n":
+            # Equal and opposite sole torsion. Conservative 120 mm lever
+            # with each transverse force limited to 0.20 of the lighter
+            # foot normal force. Report this assumed contact explicitly.
+            yaw_bound=.12*.20*min(d["vertical_n"] for d in self.diagnostics["stations"] if d["body"].startswith("calcn_"))
+            if yaw_bound>0:
+                cop_bound=.03*min(d["vertical_n"] for d in self.diagnostics["stations"] if d["body"].startswith("calcn_"))
+                A=np.column_stack([A,yaw_bound*systems[0]["yaw"],cop_bound*systems[0]["roll"]])
+                low,high=np.r_[low,-1.,-1.],np.r_[high,1.,1.]
+                self.diagnostics["torsion_bound_nm"]=round(yaw_bound,3)
+        # A 1 N m moment residual costs one fully recruited actuator.
+        fit=lsq_linear(np.vstack([A,np.eye(A.shape[1])]),np.r_[b,np.zeros(A.shape[1])],
+                       bounds=(low,high),method="bvls")
         if not fit.success or not np.isfinite(fit.x).all():
             raise RuntimeError(fit.message)
-        residual = float(np.linalg.norm(arms@(cap*fit.x+passive)-torque))
-        out = {}
-        for i,m in enumerate(muscles):
-            key = m.getName()
-            length = m.getLength(st)
-            out[key] = dict(delta_pct=round(100*(length/ref[key]-1),2),
-                l_tilde=round(m.getNormalizedFiberLength(st),4),
-                passive_pct=round(100*passive[i]/m.getMaxIsometricForce(),3),
-                passive_n=round(passive[i],2), activation=round(100*fit.x[i],3),
-                force_n=round(cap[i]*fit.x[i],2), length_mm=round(length*1000,2),
-                neutral_mm=round(ref[key]*1000,2), residual_nm=round(residual,3))
-        return out
+        error=A@fit.x-b
+        if link:
+            self.diagnostics[link]=round(float(fit.x[n]*normal),3)
+        if yaw_bound:
+            for i,s in enumerate(d for d in self.diagnostics["stations"] if d["body"].startswith("calcn_")):
+                s["cop_dz_mm"]=round(float(1000*(1-2*i)*fit.x[n+2]*cop_bound/s["vertical_n"]),4)
+            self.diagnostics["sole_torsion_nm"]=round(float(fit.x[n+1]*yaw_bound),3)
+        result=[]
+        start=eq=0
+        for system in systems:
+            muscles,st,ref=system["muscles"],system["state"],system["ref"]
+            passive,cap=system["passive"],system["cap"]
+            steps=len(system["b"])
+            residual=float(np.linalg.norm(error[eq:eq+steps]))
+            self.diagnostics["residuals_nm"].append(round(residual,4))
+            # Each row contains the signed residual, gravitational demand,
+            # externally required torque, passive, active and contact terms,
+            # followed by dy/dq in m/rad for each recorded vertical station.
+            r=slice(eq,eq+steps)
+            components=np.column_stack([error[r], system["gravity"],system["torque"]-system["gravity"],
+                system["passive_t"],system["A"]@fit.x[start:start+len(muscles)],
+                A[r,n:]@fit.x[n:],system["stations"]])
+            self.diagnostics.setdefault("dof",[]).append(dict(zip(system["cs"],components.round(6).tolist())))
+            out={}
+            for i,m in enumerate(muscles):
+                key=m.getName()
+                length=m.getLength(st)
+                activation=fit.x[start+i]
+                out[key]=dict(delta_pct=round(100*(length/ref[key]-1),2),
+                    l_tilde=round(m.getNormalizedFiberLength(st),4),
+                    passive_pct=round(100*passive[i]/m.getMaxIsometricForce(),3),
+                    passive_n=round(passive[i],2),activation=round(100*activation,3),
+                    force_n=round(cap[i]*activation,2),length_mm=round(length*1000,2),
+                    neutral_mm=round(ref[key]*1000,2),residual_nm=round(residual,3))
+            result.append(out)
+            start+=len(muscles)
+            eq+=steps
+        return result
 
-    def eval_frame_opensim(self,row):
+    def eval_frame_opensim(self,row,kind=None):
+        import opensim as osim
         if not self.ready or not self.arm_model:
             raise RuntimeError("Both OpenSim models required")
-        row=canonical_row(row)
-        m,st = self.lower_model,self.lower_state
-        for q in m.getCoordinateSet():
-            k=q.getName()
-            if k in row and k not in ("pelvis_tx","pelvis_ty","pelvis_tz"):
-                self._set_coord_deg(m,st,k,row[k])
-        coords=[k+"_"+side for side in "lr" for k in ("hip_flexion","hip_adduction","hip_rotation","knee_angle","ankle_angle")]
-        metrics=self._solve(m,st,coords,self.lower_neutral_lm,True,row.get("_flight",False))
+        kg=SPECS[kind][1] if kind else 0.
+        m=self.lower_model
+        st=self.lower_state_for(row,kind)
+        mass,loads,arm_kg=self.reactions(st,kind,kg,row)
+        if kind:
+            for c in m.getCoordinateSet():
+                k=c.getName()
+                if k in row and k not in ("pelvis_tx","pelvis_ty","pelvis_tz"):
+                    actual=math.degrees(c.getValue(st))
+                    if abs(actual-row[k])>.001:
+                        self.diagnostics["clamps"].append(["body",k,round(row[k],4),round(actual,4)])
+        coords=[k+"_"+s for s in "lr" for k in
+                ("hip_flexion","hip_adduction","hip_rotation","knee_angle","ankle_angle")]
+        feet=[a for a in loads if a[0].getName().startswith("calcn_")]
+        contacts=[]
+        normal=0.
+        if kind and len(feet)==2:
+            l,r=[body.findStationLocationInGround(st,pt).to_numpy() for body,pt,w in feet]
+            axis=unit(r-l)
+            contacts=[(body,pt,axis*sign) for (body,pt,w),sign in zip(feet,(-1,1))]
+            normal=-.5*GRAVITY*sum(w for body,pt,w in feet)
+        lower=self._system(m,st,coords,self.lower_neutral_lm,mass,loads,[0,1,0],contacts)
+        metrics=self._solve_systems([lower],"foot_shear_n" if contacts else None,normal)[0]
         torso=m.getBodySet().get("torso").getTransformInGround(st).R()
-        vertical=[torso.get(1,i) for i in range(3)]
-        m,st=self.arm_model,self.arm_state
-        for side in "lr":
-            plane,elevation,twist=shoulder_angles(row,side)
-            # MoBL zero has FCR radial to FCU along +X (anterior), palm -Z.
-            # Rajagopal zero is supinated. Positive pronation in both models.
-            coords=["elv_angle","shoulder_elv","shoulder_rot","elbow_flexion","pro_sup","flexion","deviation"]
-            for k,v in zip(coords,[plane,elevation,twist,row.get("elbow_flex_"+side,8),row.get("pro_sup_"+side,90.)-90.,row.get("wrist_flex_"+side,0),row.get("wrist_dev_"+side,0)]):
-                self._set_coord_deg(m,st,k,v)
-            arm=self._solve(m,st,coords,self.arm_neutral_lm,vertical=[*vertical[:2],vertical[2]*(1 if side=="r" else -1)])
+        up=[torso.get(1,i) for i in range(3)]
+        self.diagnostics["torso_up"]=np.round(up,6).tolist()
+        lateral=[torso.get(2,i) for i in range(3)]
+        m=self.arm_model
+        upper=[]
+        for side,external in zip("lr",arm_kg):
+            st,coords,angles=self._upper_state(row,side)
+            self.diagnostics.setdefault("upper_q_deg",[]).append(np.round(angles,5).tolist())
+            for k,v in zip(coords,angles):
+                actual=math.degrees(m.getCoordinateSet().get(k).getValue(st))
+                if abs(actual-v)>.001:
+                    self.diagnostics["clamps"].append([side,k,round(v,3),round(actual,3)])
+            # Rigid contacts use the same force and point in both models.
+            # Rigid grasp transmits load at palm. Wrist coordinates are held
+            # by the shaft. Grip forces and finger muscle demands are unknown.
+            arm_load=[(m.getBodySet().get("hand"),osim.Vec3(*self._grip_local[side]) if kind and external else osim.Vec3(*PALM),external)]
+            sign=1 if side=="r" else -1
+            axis=[sign*lateral[0],sign*lateral[1],lateral[2]]
+            hand=[(*arm_load[0][:2],axis)] if kind and external else []
+            upper.append(self._system(m,st,coords[:5] if kind else coords,self.arm_neutral_lm,
+                m.getTotalMass(st),arm_load,[*up[:2],up[2]*sign],hand))
+        normal=.5*GRAVITY*abs(sum(arm_kg))
+        arms=self._solve_systems(upper,"shaft_axial_n" if normal else None,normal)
+        for side,arm in zip("lr",arms):
             metrics.update({k+"_"+side:v for k,v in arm.items()})
         return metrics
-
 
 OPENSIM_TO_ZANAT_MAP = [
     (("rectus femoris",), "recfem"),
@@ -277,6 +694,9 @@ OPENSIM_TO_ZANAT_MAP = [
     (("flexor carpi radialis",), "FCR"),
     (("palmaris longus",), "PL"),
     (("pronator quadratus",), "PQ"),
+    (("pronator teres",), "PT"),
+    (("flexor carpi ulnaris",), "FCU"),
+    (("extensor carpi ulnaris",), "ECU"),
     (("extensor digiti minimi",), "EDM"),
     (("extensor indicis",), "EIP"),
     (("extensor pollicis longus",), "EPL"),
@@ -305,9 +725,6 @@ def match_opensim_key(name_en: str, side: str) -> str:
     return ""
 
 
-# ============================================================
-# Stanford OpenCap 真实 .mot 文件读取与最佳单周期自动提取
-# ============================================================
 def load_mot_file(path: Path) -> Tuple[List[str], List[Dict[str, float]]]:
     lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
     hi = next(i for i, l in enumerate(lines) if "endheader" in l.lower())
@@ -322,374 +739,438 @@ def load_mot_file(path: Path) -> Tuple[List[str], List[Dict[str, float]]]:
     return cols, rows
 
 
-def extract_clean_cycle(rows: List[Dict[str, float]], kind: str, n_samples: int = 21) -> List[Dict[str, float]]:
+# Each .mot includes time and 36 named Rajagopal coordinates. The two
+# patellar coordinates are dependent. Symmetric lumbar rotation is zero.
+OPENCAP_DIR = ASSETS_DIR / "opencap"
+FITNESS_DIR = ASSETS_DIR / "fitness_mot"
+SIDES = (("left",1,"l"),("right",-1,"r"))
+BODY_KG = 65.0  # Synthetic reference mass for the six standard exercises
+SPECS = {
+    "squat": ("杠铃深蹲",60,"高杠置于上背，屈髋屈膝下降后站起。"),
+    "deadlift": ("杠铃硬拉",80,"从胫骨前起杠，伸髋伸膝至站直后回落。"),
+    "bench": ("杠铃卧推",50,"上背和骨盆由凳面支撑，落至胸前再推起。"),
+    "pullup": ("引体向上",BODY_KG,"固定横杠宽握，自重悬垂后上拉，控制回落。"),
+    "row": ("俯身杠铃划船",45,"保持髋铰链，将杠拉向上腹后放回。"),
+    "ohp": ("站姿杠铃推举",35,"从肩前推至头顶，肩胛随手臂上回旋。"),
+}
+GRAVITY=9.80665
+HANG_Y=2.19
+BENCH_Y=.45
+STANCE={"bench":.186,"squat":.167,"deadlift":.122,"ohp":.123,"row":.129}
+def boundary(kind):
+    return {"bench":"supine_bench","pullup":"hanging_pullup"}.get(kind,"standing_barbell")
+
+
+def unit(v):
+    return v / max(1.e-12, np.linalg.norm(v))
+
+
+def elbow_ik(target,pole,h,f):
+    """Two rigid links with a pole vector selecting the anatomical elbow plane."""
+    axis=unit(target)
+    radius=np.clip(np.linalg.norm(target),abs(h-f)+.0001,h+f-.00015)
+    offset=(radius**2+h*h-f*f)/(2*radius)
+    elbow=axis*offset+unit(pole-axis*np.dot(pole,axis))*math.sqrt(max(h*h-offset**2,0.))
+    return unit(elbow),unit(axis*radius-elbow)
+
+
+def arm_angles(upper,fore):
+    # Right-arm convention (forward, up, outward). The forearm flexes toward local X.
+    y=-upper
+    z=unit(np.cross(fore,y))
+    x=np.cross(y,z)
+    r=np.column_stack((x,y,z))
+    flex=math.atan2(-r[0,1],r[1,1])
+    add=math.asin(np.clip(r[2,1],-1,1))
+    twist=math.atan2(-r[2,0],r[2,2])
+    elbow=math.acos(np.clip(upper@fore,-1,1))
+    return np.degrees([flex,add,twist,elbow])
+
+
+def grip_curve(kind,u,pitch):
+    # Position relative to GH, in torso axes (anterior, superior, lateral).
+    # Pole directions control the flexion plane, not the force distribution.
+    if kind=="squat":
+        return [.050,.060,.276],[-.24,-1.,.46],103
+    if kind=="deadlift":
+        # The shin passes behind the bar as the knees extend. Keep the bar
+        # in front of the thighs at lockout, with a nearly straight elbow.
+        z=-.127+.239*u-.056*math.sin(math.pi*u)
+        return rot_z(pitch)@np.array([z,-math.sqrt(.6348**2-z*z-.068**2),.068]),[-1,0,.07],115
+    if kind=="bench":
+        # Set hand above elbow at the bottom. Move towards the shoulder
+        # during ascent, preserving the transverse handle separation.
+        return rot_z(-9)@np.array([.598-.377*u,-.143*u,.207]),np.array([-.22-.78*u,-.88*(1-u)+.156*u,.56*(1-u)]),115
+    if kind=="pullup":
+        return [.083+.092*u+.064*math.sin(math.pi*u),.592-.572*u,.215],[-.12,-1.,.75-.38*u],118
+    if kind=="row":
+        start=rot_z(pitch)@np.array([0.,-.627,.097])
+        return start*(1-u)+np.array([.176,-.382,.097])*u,[-1.,-.35,.16],115
+    x=.055+.209*(1.-u)**2+.056*math.sin(math.pi*u*1.6)*(1-u)
+    # Transition from elbows forward in the rack to the scapular plane
+    # overhead. Ease past the face before bringing the shaft back. Avoid
+    # the TRIlong wrapping discontinuity near the old horizontal-arm pose.
+    h=.5+.5*math.tanh(7.5*(u-.432))
+    x-=.009*math.exp(-((u-.57)/.143)**2)
+    y=.126+.502*u-.034*math.sin(math.pi*u)*math.exp(-((u-.398)/.152)**2)
+    return [x,y,.079],[.52-.63*h,-1.,.125+.59*h],110
+
+
+def squat_rhythm():
+    from scipy.signal import savgol_filter
+    from scipy.interpolate import PchipInterpolator
+    _,trial=load_mot_file(OPENCAP_DIR/"opencap_4d5c3e_squat.mot")
+    # Isolate the second repetition of this local trial. Smooth and normalize
+    # the bilateral mean before transferring the timing to a high-bar squat.
+    t=np.array([r["time"] for r in trial])
+    out=[]
+    for k in ("hip_flexion","knee_angle"):
+        a=savgol_filter([.5*(r[k+"_l"]+r[k+"_r"]) for r in trial],17,3)
+        peak=np.argmax(np.where((t>3.7)&(t<5.3),a,-np.inf))
+        x=np.r_[np.linspace(3.67,t[peak],13),np.linspace(t[peak],5.29,13)[1:]]
+        vals=PchipInterpolator(t,a)(x)
+        vals-=np.linspace(vals[0],vals[-1],len(vals))
+        out.append(np.clip(vals/vals[12],0,1))
+    return out
+
+
+def fitted_rows(kind):
+    rhythm=squat_rhythm() if kind=="squat" else None
+    rows=[]
+    for i in range(25):
+        u=.5-.5*math.cos(2*math.pi*i/24)
+        pitch,hip,knee,spread={
+            "deadlift":(51*(1-u)+9*math.sin(math.pi*u),119.-116.*u+8*math.sin(math.pi*u),90-87*u-10*math.sin(math.pi*u),3.0),
+            "bench":(-90,-12,90,10.),
+            "pullup":(-5*u,-4+42*u,35,1.5),
+            "row":(41.5,60,22,3.0),
+            "ohp":(-3*(1-u),1,3,3.0),
+        }.get(kind,(0,0,0,0))
+        if rhythm is not None:
+            h,k=rhythm[0][i],rhythm[1][i]
+            pitch=4+26*h
+            hip=3+99*(.8*h+.2*k)
+            knee=3+107*(.8*k+.2*h)
+            spread=6+4*k
+        trunk=pitch-(9 if kind=="bench" else -14*(1-u) if kind=="deadlift" else 0)
+        target,pole,pron=grip_curve(kind,u,trunk)
+        a,b=elbow_ik(np.array(target),np.array(pole),.291,.344)
+        angles=arm_angles(a,b)
+        row=dict(time=i/8,pelvis_tilt=-pitch,pelvis_list=0.,pelvis_rotation=0.,
+                 pelvis_tx=0.,pelvis_ty=.94,pelvis_tz=0.,lumbar_extension=pitch-trunk,lumbar_bending=0.)
+        for _,_,side in SIDES:
+            for key,v in dict(hip_flexion=hip,hip_adduction=-spread,hip_rotation=-5 if kind=="squat" else 0,
+                     knee_angle=knee,ankle_angle=0 if kind=="pullup" else knee+pitch-hip,
+                     subtalar_angle=0,mtp_angle=0,arm_flex=angles[0],arm_add=angles[1],
+                     arm_rot=angles[2],elbow_flex=angles[3],pro_sup=pron,wrist_flex=0,wrist_dev=0).items():
+                row[key+"_"+side]=float(v)
+        rows.append(row)
+    return rows
+
+
+def align(a,b):
+    from scipy.spatial.transform import Rotation
+    a,b=unit(a),unit(b)
+    axis=np.cross(a,b)
+    angle=math.atan2(np.linalg.norm(axis),np.dot(a,b))
+    return Rotation.from_rotvec(unit(axis)*angle).as_matrix()
+
+
+def transform(d,x):
+    return np.asarray(d["p1"])+d["dR"]@(x-np.asarray(d["p0"]))
+
+
+def floor_pitch(catalog,profile,neutral,gender,row,standard):
+    # Calibrate each rigid skeleton at lift-off. Rotate the pelvis and trunk
+    # about the hips, leave leg lengths, knee angles and sole plane untouched.
+    from scipy.optimize import brentq
+    def miss(a):
+        return render_pose(catalog,profile,neutral,gender,"deadlift",row,standard,0.,a)[1]["equipment"]["center"][1]-PLATE_RADIUS
+    return brentq(miss,-18.,18.,xtol=1e-7)
+
+
+def render_pose(catalog,profile,neutral,gender,kind,row,standard,u,floor_offset=0.):
+    """Retarget a joint sequence to the exported GLBs, respecting rigid pivots.
+    The mesh and two biomechanical models have different segment lengths.
     """
-    从完整 Stanford OpenCap 实拍长试次中自动精准截取 1 个最完整的代表性动作周期，并均匀重采样至 n_samples 帧：
-    - squat / sts: 找到最大屈膝峰值，前后各延展至起立最高点，形成 站立->最低点->站立 完整周期
-    - jump / dropjump: 找到骨盆离地最高点（pelvis_ty 峰值），前后截取 准备下蹲->起跳腾空->缓冲落地 完整周期
-    - walk / run: 从中间稳定巡航段截取 1 个完整双步态周期（右脚着地->左脚着地->右脚再着地）
-    """
-    n = len(rows)
-    if n <= n_samples:
-        return rows
+    female=gender=="female"
+    scale=.936 if female else 1.
+    rest=REST_JOINTS[gender]
+    def point(k,side=1):
+        return np.array(rest[k])*[side,1,1]
+    def bone(name):
+        return np.array(next(b["center_"+gender] for b in catalog["bones"].values() if b["raw_name"]==name))
+    ds={}
+    def put(k,p0,p1,R):
+        ds[k]=dict(p0=p0.tolist(),p1=p1.tolist(),dR=R,dq=mat_to_quat(R))
+    def child(k,parent,p,R):
+        put(k,p,transform(ds[parent],p),R)
+    pelvis=np.array([0.,rest["hip"][1],rest["hip"][2]])
+    center=pelvis+np.array([-row["pelvis_tz"],0,0])
+    pitch=-standard["pelvis_tilt"]
+    base=solve_skeleton(neutral,gender)
+    pose=solve_skeleton(profile,gender)
+    # Additional root pitch required to balance the centre of mass.
+    adjust=-row["pelvis_tilt"]-pitch-profile["pelvis"]["anterior_tilt_deg"]
+    if kind=="deadlift":
+        adjust+=max(0.,profile["pelvis"]["anterior_tilt_deg"]+standard["hip_flexion_l"]-119.6)
+    root=rot_x(pitch+adjust+floor_offset*(1.-u))
+    def posture(k):
+        return pose[k]["R"]@base[k]["R"].T
+    Rp=root@posture("pelvis")
+    put("pelvis",pelvis,center,Rp)
+    child("sacrum","pelvis",bone("Sacrum"),Rp)
+    parent="sacrum"
+    for prefix,num in (("L",5),("T",12),("C",7)):
+        for i in range(num,0,-1):
+            k=prefix+str(i)
+            pivot=bone({"C1":"Atlas (C1)","C2":"Axis (C2)"}.get(k,"Vertebra "+k))
+            # A low arch with the upper back returning to the pad.
+            ext=standard["lumbar_extension"] if kind=="deadlift" else 0.
+            if kind=="bench":
+                ext=-10 if prefix=="L" else (10-i*1.65 if prefix=="T" else 11-(8-i)*11/7)
+            neck=0.
+            if prefix=="C":
+                neck=min(16,max(0.,pitch)*.32)*(8-i)/7
+                if kind=="pullup":
+                    neck=(5*u-min(8,max(0,-pitch-11)))*(8-i)/7
+                if kind=="ohp":
+                    neck+=14*(1-u)*(8-i)/7
+            R=root@rot_x(-ext-neck)@posture(k)
+            child(k,parent,pivot,R)
+            if prefix=="C":
+                ds[k]["p1"]=(np.asarray(ds[k]["p1"])+root[:,2]*profile["face_and_jaw"]["head_forward_shift_mm"]/7000.).tolist()
+            parent=k
+    if kind=="bench":
+        # The generic OpenSim contact stations do not coincide with the two
+        # GLB surfaces. Seat the posterior thorax and occiput on the pad by
+        # rigid corrections about the lumbosacral and cervicothoracic joints.
+        def seat(chain,segment,points,clearance):
+            pivot=np.array(ds[chain[0]]["p1"])
+            for _ in range(4):
+                pt=min((transform(ds[segment],np.array(p)) for p in points),key=lambda p:p[1])
+                err=center[1]-(.108 if female else .102)+clearance-pt[1]
+                if abs(err)<1.e-6:
+                    return
+                turn=rot_x(math.degrees(math.atan2(err,pivot[2]-pt[2])))
+                for key in chain:
+                    d=ds[key]
+                    pos=pivot+turn@(np.array(d["p1"])-pivot)
+                    put(key,np.array(d["p0"]),pos,turn@d["dR"])
+        # Posterior landmarks measured on the neutral meshes (metres).
+        back=[([s*.061,1.256,-.129] if female else [s*.076,1.341,-.147]) for s in [-1,1]]
+        head_pt=[0.,1.565,-.108] if female else [0.,1.670,-.120]
+        chain=[k for k in ds if k[0] in "LTC"]
+        seat(chain,"T6",back,.007 if female else .003)
+        seat([k for k in chain if k[0]=="C"],"C1",[head_pt],.009)
+    child("sternum","T5",bone("Body of sternum"),ds["T5"]["dR"])
+    head=ds["C1"]["dR"]@posture("C1").T@posture("skull")
+    child("skull","C1",np.array(ds["C1"]["p0"]),head)
+    put("mandible", *jaw_transform(ds["skull"], mesh_joints(catalog, gender), profile["face_and_jaw"]))
+    shoulders={}
+    feet=[]
+    for name,sg,side in SIDES:
+        suffix="_"+name
+        def q(k):
+            return row[k+"_"+side]
+        hip,knee,ank=[point(k,sg) for k in ("hip","knee","ankle")]
+        top=transform(ds["pelvis"],hip)
+        length=np.linalg.norm(knee-hip)
+        shin=np.linalg.norm(ank-knee)
+        fem=Rp@rot_x(-q("hip_flexion"))@rot_z(-sg*q("hip_adduction"))@rot_y(-sg*q("hip_rotation"))
+        tib=fem@rot_x(q("knee_angle"))
+        if kind!="pullup":
+            # Feet stand on a single plane. Solve to fixed ankle separation;
+            # the sagittal offset comes from the fitted hip and knee flexion.
+            ankle_x=STANCE[kind]*scale
+            ang=pitch+adjust-standard["hip_flexion_l"]
+            z=-length*math.sin(math.radians(ang))-shin*math.sin(math.radians(ang+standard["knee_angle_l"]))
+            dx=sg*ankle_x-top[0]
+            reach2=length**2+shin**2+2*length*shin*math.cos(math.radians(standard["knee_angle_l"]))
+            dy=math.sqrt(max(.001,reach2-dx**2-z**2))
+            if kind=="bench":
+                dy=BENCH_Y+(.108 if female else .102)-ank[1]
+                z=math.sqrt(max(.001,reach2-dy**2-dx**2))
+            t=np.array([sg*ankle_x,center[1]-dy,center[2]+z])
+            pole=np.array([sg*(.35 if kind in ("squat","bench") else .09),0.,1.])
+            a,b=elbow_ik(t-top,pole,length,shin)
+            fem=align(fem@(knee-hip),a)@fem
+            tib=align(tib@(ank-knee),b)@tib
+        child("femur"+suffix,"pelvis",hip,fem)
+        child("tibia"+suffix,"femur"+suffix,knee,tib)
+        footR=rot_y(sg*(12 if kind=="squat" else 8 if kind=="deadlift" else 4)) if kind!="pullup" else rot_x(18.)
+        child("foot"+suffix,"tibia"+suffix,ank,footR)
+        feet.append(np.array(ds["foot"+suffix]["p1"]))
+        sh=profile["shoulders"][name]
+        elevation=shoulder_angles(row,side)[1]
+        shrug=max(0,elevation-60)*.00024
+        retract={"deadlift":.030*(1-u)*scale,"squat":-.012,"row":.016-.037*u,"bench":-.013,"pullup":.008-.025*u}.get(kind,0.)
+        if kind=="pullup":
+            shrug+=.010-.021*u
+        joint=point("shoulder",sg)
+        origin=np.array([sg*.018,1.434,.037])*scale
+        # Elevation is a measured pair of offsets, not an increment on top
+        # of the thoracic roll. Rotate the rigid clavicle to those heights.
+        approx=ds["T2"]["dR"]@rot_y(-sg*math.degrees(math.atan2(retract+sh["protraction_mm"]*.001,.17*scale)))
+        v=root.T@approx@(joint-origin)
+        v[0]*=sg
+        angle=math.asin(np.clip((joint[1]-origin[1]+shrug+sh["elevation_mm"]*.001)/math.hypot(v[0],v[1]),-1.,1.))
+        clav=root@rot_z(sg*(math.degrees(angle-math.atan2(v[1],v[0]))))@root.T@approx
+        child("clavicle"+suffix,"T2",origin,clav)
+        shoulders[side]=transform(ds["clavicle"+suffix],joint)
+        scap=ds["T3"]["dR"]@rot_z(sg*max(0.,elevation-30)/3.)@rot_y(-sg*(sh["winging_deg"]+retract*100))
+        put("scapula"+suffix,joint,shoulders[side],scap)
 
-    kn = np.array([0.5 * (r.get("knee_angle_r", 0.0) + r.get("knee_angle_l", 0.0)) for r in rows])
-    py = np.array([r.get("pelvis_ty", 0.95) for r in rows])
-    hip_r = np.array([r.get("hip_flexion_r", 0.0) for r in rows])
-
-    if kind in ("squat", "sts"):
-        # 找第一段明显完整的深蹲/起坐波峰
-        peak = int(np.argmax(kn[: max(10, int(n * 0.75))]))
-        # 向左找屈膝回到局部最低点（站直），向右找起立回到局部最低点
-        i0 = peak
-        while i0 > 2 and kn[i0] > kn[peak] * 0.18:
-            i0 -= 1
-        i0 = max(0, i0 - 6)
-        i1 = peak
-        while i1 < n - 3 and kn[i1] > kn[peak] * 0.18:
-            i1 += 1
-        i1 = min(n - 1, i1 + 6)
-        if i1 - i0 < 20:
-            i0, i1 = max(0, peak - 40), min(n - 1, peak + 40)
-    elif kind in ("jump", "dropjump"):
-        peak = int(np.argmax(py))
-        i0 = max(0, peak - int(1.05/(rows[1]["time"]-rows[0]["time"])))
-        i1 = min(n - 1, peak + int(1.45/(rows[1]["time"]-rows[0]["time"])))
-    else:  # walk / run
-        # 取中段稳定步态：寻找右髋最大前屈峰之间的 1 个完整步态周期
-        mid_s = int(n * 0.25)
-        mid_e = int(n * 0.85)
-        seg = hip_r[mid_s:mid_e]
-        # 找所有局部极大值（右脚着地前摆峰）
-        peaks = [mid_s + i for i in range(2, len(seg) - 2) if seg[i] > seg[i - 1] and seg[i] >= seg[i + 1] and seg[i] > np.percentile(seg, 70)]
-        # 过滤距离太近的伪峰
-        clean_p = []
-        for p in peaks:
-            if not clean_p or p - clean_p[-1] > 20:
-                clean_p.append(p)
-        if len(clean_p) >= 2:
-            i0, i1 = clean_p[0], clean_p[1]
-        else:
-            i0, i1 = int(n * 0.30), int(n * 0.55)
-
-    idxs = np.linspace(i0, i1, n_samples)
-    sampled = []
-    cols = list(rows[0].keys())
-    for fidx in idxs:
-        a = int(math.floor(fidx))
-        b = min(n - 1, a + 1)
-        t = fidx - a
-        r = {c: rows[a][c] * (1.0 - t) + rows[b][c] * t for c in cols}
-        sampled.append(r)
-    return sampled
-
-
-OPENCAP_TRIALS = [
-    {
-        "id": "opencap_squat",
-        "name": "徒手深蹲 (OpenCap Squat)",
-        "category": "Stanford 实拍",
-        "file": "opencap_4d5c3e_squat.mot",
-        "kind": "squat",
-        "airborne": False,
-        "source_note": "Stanford OpenCap 公开真人动捕 (session 4d5c3eb1 / squat.mot)",
-        "focus_muscles": [
-            ("股四头肌 (股直肌)", "recfem"),
-            ("股四头肌 (股外侧肌)", "vaslat"),
-            ("臀大肌", "glmax2"),
-            ("腘绳肌 (股二头肌长头)", "bflh"),
-            ("大收肌", "addmagMid"),
-            ("比目鱼肌", "soleus"),
-        ],
-        "biomech_desc": "100% 源自 Stanford OpenCap 公开真人多视角视频动捕实测（非手写模拟）。完整还原真人深蹲时的髋-膝-踝协同屈曲、躯干自然前倾与双臂前伸平衡，由本机 OpenSim 4.5.2 实时求解核心肌群真实长度变化。",
-    },
-    {
-        "id": "opencap_sts",
-        "name": "坐-站起立 (OpenCap STS)",
-        "category": "Stanford 实拍",
-        "file": "opencap_4d5c3e_STS.mot",
-        "kind": "sts",
-        "airborne": False,
-        "source_note": "Stanford OpenCap 公开真人动捕 (session 4d5c3eb1 / STS.mot)",
-        "focus_muscles": [
-            ("股四头肌 (股外侧肌)", "vaslat"),
-            ("股四头肌 (股直肌)", "recfem"),
-            ("臀大肌", "glmax2"),
-            ("腘绳肌 (半腱肌)", "semiten"),
-            ("胫骨前肌", "tibant"),
-            ("比目鱼肌", "soleus"),
-        ],
-        "biomech_desc": "源自 Stanford OpenCap 临床康复经典「坐-站起立」真人动捕实测。重点观察躯干前倾重心转移瞬间及起立伸膝阶段，双侧股四头肌与臀大肌的负荷分布与对称性。",
-    },
-    {
-        "id": "opencap_walk",
-        "name": "标准步行 (OpenCap Walk)",
-        "category": "Stanford 实拍",
-        "file": "opencap_4d5c3e_walk_1_25ms.mot",
-        "kind": "walk",
-        "airborne": False,
-        "source_note": "Stanford OpenCap 公开真人动捕 (session 4d5c3eb1 / walk_1_25ms.mot)",
-        "focus_muscles": [
-            ("臀中肌 (单腿稳定)", "glmed2"),
-            ("臀大肌", "glmax2"),
-            ("髂腰肌 (屈髋摆腿)", "psoas"),
-            ("腘绳肌 (股二头肌长头)", "bflh"),
-            ("腓肠肌内侧头", "gasmed"),
-            ("胫骨前肌", "tibant"),
-        ],
-        "biomech_desc": "源自 Stanford OpenCap 1.25 m/s 标准步态真人动捕（完整左右交替步态周期）。清晰展示支撑期与摆动期骨盆微倾、对侧摆臂、以及臀中肌/小腿三头肌/腘绳肌的周期性伸缩节律。",
-    },
-    {
-        "id": "opencap_run",
-        "name": "慢跑步态 (OpenCap Run)",
-        "category": "Stanford 实拍",
-        "file": "opencap_4d5c3e_run_2_5ms.mot",
-        "kind": "run",
-        "airborne": True,
-        "source_note": "Stanford OpenCap 公开真人动捕 (session 4d5c3eb1 / run_2_5ms.mot)",
-        "focus_muscles": [
-            ("比目鱼肌", "soleus"),
-            ("腓肠肌内侧头", "gasmed"),
-            ("股四头肌 (股直肌)", "recfem"),
-            ("腘绳肌 (股二头肌长头)", "bflh"),
-            ("臀中肌", "glmed2"),
-            ("髂腰肌", "psoas"),
-        ],
-        "biomech_desc": "源自 Stanford OpenCap 2.5 m/s 慢跑真人实拍动捕（含腾空期与单腿落地缓冲）。重点观察跑步落地吸收冲击时跟腱-小腿三头肌、股四头肌与骨盆稳定肌的动态牵张。",
-    },
-    {
-        "id": "opencap_jump",
-        "name": "垂直纵跳 (OpenCap Jump)",
-        "category": "Stanford 实拍",
-        "file": "opencap_9eea5b_jump2.mot",
-        "kind": "jump",
-        "airborne": True,
-        "source_note": "Stanford OpenCap 公开真人动捕 (session 9eea5bf0 / jump2.mot)",
-        "focus_muscles": [
-            ("臀大肌", "glmax2"),
-            ("股四头肌 (股外侧肌)", "vaslat"),
-            ("腓肠肌内侧头", "gasmed"),
-            ("比目鱼肌", "soleus"),
-            ("腘绳肌 (股二头肌长头)", "bflh"),
-            ("大收肌", "addmagMid"),
-        ],
-        "biomech_desc": "源自 Stanford OpenCap 垂直反方向纵跳（CMJ）真人动捕实测。完整呈现下蹲预摆蓄力 → 三关节爆发伸展起跳腾空 → 屈膝落地缓冲全过程的骨骼轨迹与 OpenSim 肌肉纤维伸缩。",
-    },
-    {
-        "id": "opencap_dj",
-        "name": "跳深落地 (OpenCap DJ)",
-        "category": "Stanford 实拍",
-        "file": "opencap_4d5c3e_DJ.mot",
-        "kind": "dropjump",
-        "airborne": True,
-        "source_note": "Stanford OpenCap 公开真人动捕 (session 4d5c3eb1 / DJ.mot)",
-        "focus_muscles": [
-            ("股四头肌 (股外侧肌)", "vaslat"),
-            ("股四头肌 (股直肌)", "recfem"),
-            ("臀大肌", "glmax2"),
-            ("臀中肌", "glmed2"),
-            ("比目鱼肌", "soleus"),
-            ("腓肠肌外侧头", "gaslat"),
-        ],
-        "biomech_desc": "源自 Stanford OpenCap 双腿跳深（Drop Jump）真人动捕实测——运动医学评估 ACL 损伤风险与下肢落地缓冲对称性的黄金测试动作。",
-    },
-]
-
-
-# ============================================================
-# 用 Stanford OpenCap 实测 36 自由度精确驱动 3D 全身 40+ 节段骨架
-# ============================================================
-def solve_skeleton_from_opencap_row(
-    row: Dict[str, float],
-    standing_py: float,
-    airborne: bool,
-    base_profile: dict,
-    neutral_profile: dict,
-    gender: str,
-    overlay_my_baseline: bool,
-) -> Tuple[Dict[str, dict], dict]:
-    """
-    严格按 OpenSim/OpenCap 坐标约定将实拍 .mot 帧映射到 Three.js 解剖坐标系 (+X左, +Y上, +Z前)：
-    - overlay_my_baseline=False：100% 忠实还原 Stanford OpenCap 原始真人动捕姿态；
-    - overlay_my_baseline=True：在原始 OpenCap 动作基础上仅温和叠加档案定义的静态脊柱/肩带基线（不做人为夸大）。
-    """
-    prof = json.loads(json.dumps(base_profile if overlay_my_baseline else neutral_profile))
-    asym = 1.0 if overlay_my_baseline else 0.0
-    is_fem = (gender == "female")
-    base_h = float(prof["anthropometry"].get("height_cm", 175.0)) / 100.0
-    H = base_h * (1.64 / 1.75) if is_fem else base_h
-    s = H / 1.75
-    pelvis_w = float(prof["anthropometry"].get("pelvis_width_cm", 30.0)) / 100.0 * (1.06 if is_fem else 1.0)
-    shoulder_w = float(prof["anthropometry"].get("shoulder_width_cm", 43.0)) / 100.0 * (0.88 if is_fem else 1.0)
-
-    # 从 OpenCap .mot 严格转换骨盆与腰椎角度（OpenSim pelvis_tilt 负=前倾 -> 咱们 pitch 正=前倾）
-    pelvis_pitch = -float(row.get("pelvis_tilt", 0.0)) + (prof["pelvis"]["anterior_tilt_deg"] * 0.5 * asym)
-    pelvis_roll = float(row.get("pelvis_list", 0.0)) + (prof["pelvis"]["lateral_tilt_deg"] * asym)
-    pelvis_yaw = float(row.get("pelvis_rotation", 0.0)) + (prof["pelvis"]["axial_rot_deg"] * asym)
-
-    lumbar_flex = -float(row.get("lumbar_extension", 0.0))
-    lumbar_lat = float(row.get("lumbar_bending", 0.0))
-    lumbar_rot = float(row.get("lumbar_rotation", 0.0))
-
-    bones: Dict[str, dict] = {}
-    pelvis_pos = np.array([prof["pelvis"]["lateral_shift_mm"] * asym / 1000.0, 0.94 * s, 0.0], dtype=float)
-    pelvis_R = euler_anat(pelvis_pitch, pelvis_roll, pelvis_yaw)
-    bones["pelvis"] = {"pos": pelvis_pos, "R": pelvis_R}
-
-    sacrum_pos = pelvis_pos + pelvis_R @ np.array([0.0, 0.042 * s, -0.048 * s])
-    bones["sacrum"] = {"pos": sacrum_pos, "R": pelvis_R}
-
-    spine_order = (
-        [("L5", "lumbar", 0.036), ("L4", "lumbar", 0.036), ("L3", "lumbar", 0.036), ("L2", "lumbar", 0.035), ("L1", "lumbar", 0.034)]
-        + [(f"T{i}", "thoracic", 0.029 if i >= 7 else 0.025) for i in range(12, 0, -1)]
-        + [(f"C{i}", "cervical", 0.019) for i in range(7, 0, -1)]
-    )
-
-    curr_pos = sacrum_pos + pelvis_R @ np.array([0.0, 0.022 * s, 0.012 * s])
-    curr_R = pelvis_R @ euler_anat(12.0 if not is_fem else 13.5, 0.0, 0.0)
-
-    fj = prof["face_and_jaw"]
-    head_fwd_per_c = (fj.get("head_forward_shift_mm", 0.0) * asym / 1000.0) / 7.0
-    # 将 OpenCap 测得的腰胸总屈曲/侧弯/旋转平滑分摊到 L5..T1（腰段占 60%，胸段占 40%）
-    for seg_name, group_key, seg_h in spine_order:
-        ang = prof[group_key][seg_name]
-        w_grp = (0.60 / 5.0) if group_key == "lumbar" else ((0.40 / 12.0) if group_key == "thoracic" else 0.0)
-        flx_val = ang["flexion_deg"] + lumbar_flex * w_grp
-        lat_val = (ang["lateral_bend_deg"] * asym) + lumbar_lat * w_grp
-        ax_val = (ang["axial_rot_deg"] * asym) + lumbar_rot * w_grp
-        # 颈椎在躯干前倾时自然轻微抬头保持视线水平
-        if group_key == "cervical" and (pelvis_pitch + lumbar_flex) > 12.0:
-            flx_val -= min(35.0, (pelvis_pitch + lumbar_flex) * 0.48) / 7.0
-        local_R = euler_anat(flx_val, lat_val, ax_val)
-        curr_R = curr_R @ local_R
-        step_vec = np.array([0.0, seg_h * s, 0.0])
-        if group_key == "cervical":
-            step_vec[2] += head_fwd_per_c
-        curr_pos = curr_pos + curr_R @ step_vec
-        bones[seg_name] = {"pos": curr_pos.copy(), "R": curr_R.copy()}
-
-    bones["sternum"] = {
-        "pos": 0.5 * (bones["T3"]["pos"] + bones["T8"]["pos"]) + bones["T5"]["R"] @ np.array([0.0, 0.01 * s, 0.140 * s]),
-        "R": bones["T5"]["R"].copy(),
-    }
-
-    c1 = bones["C1"]
-    skull_R = c1["R"] @ euler_anat(fj["cranial_pitch_deg"] * asym, fj["cranial_roll_deg"] * asym, fj["cranial_yaw_deg"] * asym)
-    skull_pos = c1["pos"] + skull_R @ np.array([0.0, 0.088 * s, 0.015 * s])
-    bones["skull"] = {"pos": skull_pos, "R": skull_R}
-
-    tmj_center = skull_pos + skull_R @ np.array([0.0, -0.028 * s, 0.018 * s])
-    jaw_R = skull_R @ euler_anat(0.0, fj["mandible_roll_deg"] * asym, fj["mandible_yaw_deg"] * asym)
-    jaw_shift = np.array([fj["mandible_shift_x_mm"] * asym / 1000.0, 0.0, fj["mandible_shift_z_mm"] * asym / 1000.0])
-    bones["mandible"] = {"pos": tmj_center + jaw_R @ np.array([0.0, -0.048 * s, 0.042 * s]) + skull_R @ jaw_shift, "R": jaw_R}
-
-    # 双侧上肢严格按 OpenCap 实测 arm_flex / arm_add / arm_rot / elbow_flex 驱动
-    t1, t4 = bones["T1"], bones["T4"]
-    half_sh = shoulder_w * 0.5
-    for side, sign, sfx in (("left", 1.0, "l"), ("right", -1.0, "r")):
-        sh = prof["shoulders"][side]
-        a_flex = float(row.get(f"arm_flex_{sfx}", 0.0))
-        a_add = float(row.get(f"arm_add_{sfx}", -5.0))  # OpenSim 负=外展
-        a_rot = float(row.get(f"arm_rot_{sfx}", 0.0))
-        e_flex = max(0.0, min(150.0, float(row.get(f"elbow_flex_{sfx}", 10.0))))
-
-        elev = (sh["elevation_mm"] * asym / 1000.0) + max(0.0, (a_flex - 45.0) * 0.00018 * s)
-        upward = max(0.,shoulder_angles(row,sfx)[1]-30.)/3
-        prot = sh["protraction_mm"] * asym / 1000.0 + .025*s*math.sin(math.radians(max(0,a_flex)))
-        wing = sh["winging_deg"] * asym
-
-        clav_origin = t1["pos"] + t1["R"] @ np.array([sign * 0.018 * s, 0.006 * s, 0.105 * s])
-        acromion = t1["pos"] + t1["R"] @ np.array([sign * (half_sh * 0.92), 0.015 * s + elev, 0.012 * s + prot])
-        clav_tilt_z = sign * math.degrees(math.atan2(elev, half_sh * 0.85))
-        clav_R = t1["R"] @ euler_anat(0.0, clav_tilt_z, -sign * math.degrees(math.atan2(prot, half_sh * 0.85)))
-        bones[f"clavicle_{side}"] = {"pos": 0.5 * (clav_origin + acromion), "R": clav_R, "start": clav_origin, "end": acromion}
-
-        scap_pos = t4["pos"] + t4["R"] @ np.array([sign * (half_sh * 0.62), 0.032 * s + elev, -0.058 * s + prot * 0.5])
-        scap_R = t4["R"] @ euler_anat(wing * 0.6, clav_tilt_z * 0.6 + sign*upward, sign * (wing + prot * 120.0))
-        bones[f"scapula_{side}"] = {"pos": scap_pos, "R": scap_R}
-
-        sh_joint = acromion + t1["R"] @ np.array([sign * 0.016 * s, -0.032 * s, 0.0])
-        hum_R = t1["R"] @ rot_x(-a_flex) @ rot_z(sign * (-a_add)) @ rot_y(-sign * a_rot)
-        elbow = sh_joint + hum_R @ np.array([0.0, -0.305 * s, 0.0])
-        bones[f"humerus_{side}"] = {"pos": 0.5 * (sh_joint + elbow), "R": hum_R, "start": sh_joint, "end": elbow}
-
-        ulna_R = hum_R @ rot_x(-e_flex)
-        pronation = float(row.get("pro_sup_"+sfx,0))
-        fa_R = ulna_R @ rot_y(-sign*pronation)
-        wrist = elbow + fa_R @ np.array([0.0, -0.255 * s, 0.0])
-        bones[f"forearm_{side}"] = {"ulna_R":ulna_R,"pronation":pronation,"pos": 0.5 * (elbow + wrist), "R": fa_R, "start": elbow, "end": wrist}
-
-        hand_end = wrist + fa_R @ np.array([0.0, -0.145 * s, 0.0])
-        bones[f"hand_{side}"] = {"pos": 0.5 * (wrist + hand_end), "R": fa_R, "start": wrist, "end": hand_end}
-
-    # 双侧下肢严格按 OpenCap 实测 hip_flexion / hip_adduction / hip_rotation / knee_angle / ankle_angle 驱动
-    hip_x = pelvis_w * (0.39 if is_fem else 0.375)
-    for side, sign, sfx in (("left", 1.0, "l"), ("right", -1.0, "r")):
-        ll = prof["lower_limbs"][side]
-        h_flex = float(row.get(f"hip_flexion_{sfx}", 0.0))
-        h_add = float(row.get(f"hip_adduction_{sfx}", 0.0))
-        h_rot = float(row.get(f"hip_rotation_{sfx}", 0.0))
-        k_flex = max(0.0, float(row.get(f"knee_angle_{sfx}", 0.0)))
-        a_dorsi = float(row.get(f"ankle_angle_{sfx}", 0.0))
-
-        hip_joint = pelvis_pos + pelvis_R @ np.array([sign * hip_x, -0.052 * s, 0.008 * s])
-        fem_len = (0.435 * s) + (ll["leg_length_diff_mm"] * asym / 1000.0) * 0.55
-        tib_len = (0.405 * s) + (ll["leg_length_diff_mm"] * asym / 1000.0) * 0.45
-
-        fem_R = pelvis_R @ rot_x(-h_flex) @ rot_z(sign * (-h_add)) @ rot_y(-sign * h_rot)
-        knee = hip_joint + fem_R @ np.array([0.0, -fem_len, 0.0])
-        bones[f"femur_{side}"] = {"pos": 0.5 * (hip_joint + knee), "R": fem_R, "start": hip_joint, "end": knee}
-
-        tib_R = fem_R @ rot_x(k_flex)
-        ankle = knee + tib_R @ np.array([0.0, -tib_len, 0.0])
-        bones[f"tibia_{side}"] = {"pos": 0.5 * (knee + ankle), "R": tib_R, "start": knee, "end": ankle}
-
-        foot_R = tib_R @ rot_x(-a_dorsi)
-        heel = ankle + foot_R @ np.array([0.0, -0.055 * s, -0.045 * s])
-        toe = ankle + foot_R @ np.array([0.0, -0.058 * s, 0.165 * s])
-        bones[f"foot_{side}"] = {"pos": 0.5 * (heel + toe), "R": foot_R, "start": heel, "end": toe, "ankle": ankle}
-
-    # 空间落地锚定：接地动作使最低足底踩地 Y=0；跳跃/慢跑允许按 OpenCap 实测 pelvis_ty 真实离地腾空！
-    lowest_y = min(
-        bones["foot_left"]["start"][1], bones["foot_right"]["start"][1],
-        bones["foot_left"]["end"][1], bones["foot_right"]["end"][1],
-    )
-    mid_z = 0.5 * (bones["pelvis"]["pos"][2] + 0.5 * (bones["foot_left"]["ankle"][2] + bones["foot_right"]["ankle"][2]))
-    if airborne:
-        air_lift = max(0.0, (float(row.get("pelvis_ty", standing_py)) - standing_py) * s)
-        dy = -lowest_y + 0.008 + air_lift
-    else:
-        dy = -lowest_y + 0.008
-    shift_v = np.array([0.0, dy, -mid_z * 0.6])
-    for bv in bones.values():
-        bv["pos"] = bv["pos"] + shift_v
-        for sub in ("start", "end", "ankle"):
-            if sub in bv:
-                bv[sub] = bv[sub] + shift_v
-
-    # 实时生物力学诊断（完全来自真实 OpenCap 3D 骨架位姿！）
-    foot_mid_x = 0.5 * (bones["foot_left"]["ankle"][0] + bones["foot_right"]["ankle"][0])
-    diag = {
-        "pelvis_shift_mm": round(float((bones["pelvis"]["pos"][0] - foot_mid_x) * 1000.0), 1),
-        "spine_drift_mm": round(float((bones["C7"]["pos"][0] - bones["sacrum"]["pos"][0]) * 1000.0), 1),
-        "shoulder_diff_mm": round(float((bones["clavicle_right"]["end"][1] - bones["clavicle_left"]["end"][1]) * 1000.0), 1),
-        "knee_asym_deg": round(float(row.get("knee_angle_r", 0.0) - row.get("knee_angle_l", 0.0)), 1),
-        "hip_flex_avg_deg": round(0.5 * (float(row.get("hip_flexion_l", 0.0)) + float(row.get("hip_flexion_r", 0.0))), 1),
-        "knee_flex_avg_deg": round(0.5 * (float(row.get("knee_angle_l", 0.0)) + float(row.get("knee_angle_r", 0.0))), 1),
-        "equipment": {"type": "none"},
-    }
-    return bones, diag
+    shoulder_mid=.5*(shoulders["l"]+shoulders["r"])
+    # Use a single level shaft; re-solve each elbow on the displaced shoulders.
+    grip_mid=shoulder_mid.copy()
+    org=[point(k) for k in ("shoulder","elbow","wrist","grip")]
+    h,f,g=[np.linalg.norm(y-x) for x,y in zip(org,org[1:])]
+    basis=np.array([[0,0,1],[0,1,0],[1,0,0]])
+    def arm_vectors(r,s):
+        R=rot_z(r["arm_flex_"+s])@rot_x(r["arm_add_"+s])@rot_y(r["arm_rot_"+s])
+        return -R[:,1],-(R@rot_z(r["elbow_flex_"+s]))[:,1]
+    au,af=arm_vectors(standard,"l")
+    motion=root@rot_x(-standard["lumbar_extension"])
+    delta=motion@basis@(h*au+(f+g)*af)
+    half=point("shoulder")[0]+delta[0]
+    grip_mid[1:]+=delta[1:]
+    if kind=="pullup":
+        half=point("shoulder")[0]+.215*scale
+        grip_mid[0]=0.
+    if kind=="squat":
+        half=point("shoulder")[0]+.276*scale
+        target=transform(ds["T2"],np.array([0.,1.477,-.122])*scale)
+        grip_mid[1:]=target[1:]
+    if kind=="bench":
+        # Endpoints: elbow under the hand at the chest, full reach at lockout.
+        lateral=.207*scale
+        depth=.143*scale
+        half=point("shoulder")[0]+lateral
+        grip_mid[2]=shoulder_mid[2]+depth*u
+        edge=half-.5*(shoulders["l"][0]-shoulders["r"][0])
+        # Saddle the 13 mm radius shaft on the measured pectoral envelope.
+        # The GLBs have different chest depth and upper limb proportions.
+        low=.204*scale
+        high=math.sqrt(max(0.,(h+f+g-.00025)**2-edge*edge))
+        grip_mid[1]=shoulder_mid[1]+(1-u)*high+u*low
+    if kind=="deadlift":
+        half=.242*scale
+        ankle=np.mean(feet,axis=0)
+        kn=np.mean([ds["tibia_"+n]["p1"] for n in ("left","right")],axis=0)
+        hip_mid=np.mean([ds["femur_"+n]["p1"] for n in ("left","right")],axis=0)
+        grip_mid[1]=ankle[1]+PLATE_RADIUS-point("ankle")[1]
+        # Iterate the shaft against the shins and thighs. The two straight
+        # arms set the height, the bar cannot sink into the nearest leg.
+        for _ in range(8):
+            y=grip_mid[1]
+            a,b=(ankle,kn) if y<=kn[1] else (kn,hip_mid)
+            t=float(np.clip((y-a[1])/(b[1]-a[1]),0,1))
+            margin=.060+.028*t if y<=kn[1] else .088+.045*t
+            grip_mid[2]=max((1-t)*a[2]+t*b[2]+margin*scale,ankle[2]+(.123-.022*u)*scale)
+            grip_mid[1]=max(shoulders[s][1]-math.sqrt(max(0.,(h+f+g-.00016)**2
+                -(grip_mid[0]+sign*half-shoulders[s][0])**2-(grip_mid[2]-shoulders[s][2])**2))
+                for _,sign,s in SIDES)
+    # Project the level bar into both reach spheres. In a hang the body is
+    # then translated by the opposite displacement, keeping the bar fixed.
+    for _,sg,side in SIDES:
+        v=grip_mid+np.array([sg*half,0.,0.])-shoulders[side]
+        v[1]=0
+        radius=math.sqrt(max(0.,(h+f+g-.0002)**2-v@v))
+        grip_mid[1]=np.clip(grip_mid[1],shoulders[side][1]-radius,shoulders[side][1]+radius)
+    # Axial traction in the hinge, hang and overhead lockout. With the
+    # shoulder girdle free, close the long arm by rotating the clavicle on
+    # its sphere, without stretching any link or changing the shaft height.
+    reach_adjust=[]
+    for name,sg,side in SIDES:
+        suffix="_"+name
+        target=grip_mid+np.array([sg*half,0.,0.])
+        axis_len=np.linalg.norm(target-shoulders[side])
+        if kind=="deadlift" or (kind in ("ohp","pullup","bench") and axis_len>h+f+g-.018):
+            clav=ds["clavicle"+suffix]
+            origin=np.asarray(clav["p1"])
+            a=shoulders[side]-origin
+            d=target-origin
+            n=unit(d)
+            t=np.clip((a@a+d@d-(h+f+g-.00017)**2)/(2*np.linalg.norm(d)),-np.linalg.norm(a),np.linalg.norm(a))
+            b=t*n+unit(a-n*(a@n))*math.sqrt(max(0.,a@a-t*t))
+            weight=1. if kind=="deadlift" else np.clip((axis_len-h-f-g+.018)/.014,0.,1.)
+            b=unit((1-weight)*a+weight*b)*np.linalg.norm(a)
+            turn=align(a,b)
+            reach_adjust.append(round(float(np.linalg.norm(b-a)*1000),4))
+            put("clavicle"+suffix,np.asarray(clav["p0"]),origin,turn@clav["dR"])
+            shoulders[side]=origin+b
+            scap=ds["scapula"+suffix]
+            put("scapula"+suffix,np.asarray(scap["p0"]),origin+b,turn@scap["dR"])
+    for name,sg,side in SIDES:
+        suffix="_"+name
+        joint,elbow,wrist,grip=[point(k,sg) for k in ("shoulder","elbow","wrist","grip")]
+        start=shoulders[side]
+        mirror=np.diag([sg,1,1])@basis
+        a,b=arm_vectors(row,side)
+        target=grip_mid+np.array([sg*half,0.,0.])
+        po=unit(a-unit(h*a+(f+g)*b)*(unit(h*a+(f+g)*b)@a))
+        pole=motion@mirror@po
+        if kind=="bench":
+            # At the bottom the elbow lies one forearm below the hand.
+            pole=(1-u)*pole+u*np.array([0.,-1.,0.])
+        if kind=="squat":
+            pole=motion@np.array([.46*sg,-1.,-.24])
+        top,low=elbow_ik(target-start,pole,h,f+g)
+        # Remove rest valgus before applying flexion and forearm pronation.
+        z=unit(low-top*(top@low))
+        y=-top
+        A=np.column_stack([np.cross(y,z),y,z])
+        B=A@rot_x(-math.degrees(math.acos(np.clip(top@low,-1.,1.))))
+        Y=np.array([0.,-1.,0.])
+        hum=A@align(elbow-joint,Y)
+        ulna=B@align(wrist-elbow,Y)
+        twist=rot_y(-sg*row["pro_sup_"+side])
+        fore=B@twist@align(wrist-elbow,Y)
+        hand=B@twist@align(grip-wrist,Y)
+        child("humerus"+suffix,"clavicle"+suffix,joint,hum)
+        child("forearm"+suffix,"humerus"+suffix,elbow,fore)
+        child("ulna"+suffix,"humerus"+suffix,elbow,ulna)
+        child("hand"+suffix,"forearm"+suffix,wrist,hand)
+    foot_mid=np.mean(feet,axis=0)
+    shift=np.array([0.,point("ankle")[1]-foot_mid[1],-foot_mid[2]])
+    if kind=="bench":
+        shift[1]=BENCH_Y+(.108 if female else .102)-center[1]
+        shift[2]=.34-center[2]
+    if kind=="pullup":
+        shift=np.array([0.,HANG_Y-grip_mid[1],-grip_mid[2]])
+    for d in ds.values():
+        d["p1"]=(np.asarray(d["p1"])+shift).tolist()
+    bar=grip_mid+shift
+    errors=[np.linalg.norm(transform(ds["hand_"+n],point("grip",sg))-bar-[sg*half,0.,0.]) for n,sg,_ in SIDES]
+    diag=dict(hip_flex_avg_deg=.5*(row["hip_flexion_l"]+row["hip_flexion_r"]),
+        knee_flex_avg_deg=.5*(row["knee_angle_l"]+row["knee_angle_r"]),
+        knee_asym_deg=row["knee_angle_r"]-row["knee_angle_l"],
+        pelvis_shift_mm=1000*(center[0]-foot_mid[0]),
+        spine_drift_mm=1000*(ds["C7"]["p1"][0]-ds["sacrum"]["p1"][0]),
+        shoulder_diff_mm=1000*float(root[:,1]@(shoulders["r"]-shoulders["l"])),
+        foot_height_mm=1000*(min(p[1] for p in feet)+shift[1]-point("ankle")[1]),
+        grip_error_mm=1000*max(errors))
+    diag={k:round(float(v),4) for k,v in diag.items()}
+    diag["girdle_closure_mm"]=max(reach_adjust,default=0.)
+    if kind=="deadlift":
+        diag["rig_pitch_adjust_deg"]=round(floor_offset*(1.-u),5)
+    diag["equipment"]=dict(type=kind,center=bar.tolist(),half_grip=float(half),bench_y=BENCH_Y)
+    return ds,diag
 
 
 def eval_exercise_frame_muscles(
     catalog: dict,
     deltas: Dict[str, dict],
     osim_metrics: Dict[str, dict],
-    bones_neutral: Dict[str, dict],
     gender="male",
 ) -> Dict[str, list]:
     out = {}
     for mid, m in catalog["muscles"].items():
+        if m["layer"] == "fascia":
+            # Placement is driven by bone_deltas. No strain, tension or actuator.
+            out[mid] = [0.0, 0.0, 0.0, 0]
+            continue
         os_key = match_opensim_key(m["name_en"], m["side"])
         if os_key and os_key in osim_metrics:
             om = osim_metrics[os_key]
@@ -699,172 +1180,212 @@ def eval_exercise_frame_muscles(
             out[mid] = [round(dpct, 2), round(tension, 1), round(lt, 3), 1, om["activation"], om["force_n"], om["passive_n"], om["residual_nm"], os_key, om["length_mm"], om["neutral_mm"]]
             continue
 
-        anc = m["anchors_"+gender]
-        p0_s = np.array(anc["start"], dtype=float)
-        p0_e = np.array(anc["end"], dtype=float)
-        l0 = max(float(np.linalg.norm(p0_e - p0_s)), 0.01)
-        seg_s, _, seg_e = sanitize_muscle_segments(
-            m["name_en"], m["side"], m["seg_start"], m["seg_mid"], m["seg_end"], p0_s, p0_e, bones_neutral
-        )
-        if seg_s.startswith("forearm_") and "ulnar" in m["name_en"].lower():
-            seg_s="ulna_"+m["side"]
-        if seg_e.startswith("forearm_") and any(t in m["name_en"].lower() for t in ("anconeus","triceps brachii","brachialis")):
-            seg_e="ulna_"+m["side"]
-        ds = deltas.get(seg_s, deltas["pelvis"])
-        de = deltas.get(seg_e, deltas["pelvis"])
-        p1_s = np.array(ds["p1"]) + ds["dR"] @ (p0_s - np.array(ds["p0"]))
-        p1_e = np.array(de["p1"]) + de["dR"] @ (p0_e - np.array(de["p0"]))
-        dpct = (float(np.linalg.norm(p1_e - p1_s)) - l0) / l0 * 100.0
-        low_en = m["name_en"].lower()
-        if any(k in low_en for k in ("bursa", "retinaculum", "tendon sheath", "fibrous sheath", "aponeurosis", "fascia", "ligament", "tarsus", "tendinous ring")):
-            dpct *= 0.10
-        if l0 < 0.030:
-            dpct *= (l0 / 0.030) * 0.5
-        dpct = max(-18.0, min(18.0, dpct))
+        l0, l1 = rigid_lengths(m, deltas, gender)
+        dpct = (l1 / l0 - 1.) * 100.
         tension = min(96.0, max(10.0, 50.0 - dpct * 3.2))
         out[mid] = [round(dpct, 2), round(tension, 1), 0.0, 0]
     return out
 
 
-def mesh_deltas(neutral, posed, female=False):
-    # Joint centers in the exported Z-Anatomy GLB rest frame (metres).
-    # Chain the same pivot through parent and child to avoid opening a joint.
-    ds=compute_bone_deltas(neutral,posed)
-    centers = ([(.060,.827,-.029),(.068,.413,-.044),(.067,.064,-.046),
-                (.146,1.325,-.038),(.19,1.055,-.036),(.282,.825,-.003)]
-               if female else
-               [(.078,.881,-.03),(.088,.444,-.047),(.075,.068,-.049),
-                (.18,1.415,-.043),(.228,1.128,-.044),(.26,.88,0.)])
-    for side,sign in (("_left",1),("_right",-1)):
-        for (parent,child),xyz in zip([("pelvis","femur"),("femur","tibia"),("tibia","foot"),
-                                      ("clavicle","humerus"),("humerus","forearm"),("forearm","hand")],centers):
-            p=ds[parent if parent=="pelvis" else parent+side]
-            d=ds[child+side]
-            if child=="forearm":
-                # Rotate around the actual GLB elbow-wrist line (female valgus
-                # differs), not the world Y axis. Preserve the ulna separately.
-                from scipy.spatial.transform import Rotation
-                arm=posed[child+side]
-                base=arm["ulna_R"]@neutral[child+side]["R"].T
-                axis=(np.array(centers[4])-centers[5])*[sign,1,1]
-                angle=math.radians(-sign*arm["pronation"])
-                twist=Rotation.from_rotvec(axis/np.linalg.norm(axis)*angle).as_matrix()
-                for name,R in (("forearm",base@twist),("hand",base@twist),("ulna",base)):
-                    ds.setdefault(name+side,{}).update(dR=R,dq=mat_to_quat(R))
-            pivot=np.array(xyz)*[sign,1,1]
-            d["p0"]=pivot.tolist()
-            d["p1"]=(p["p1"]+p["dR"]@(pivot-p["p0"])).tolist()
-        ds["ulna"+side].update(p0=ds["forearm"+side]["p0"],p1=ds["forearm"+side]["p1"].copy())
-    # Ground correction after replacing the profile pivots with GLB pivots.
-    def foot_height(d):
-        return min((d["p1"]+d["dR"]@(np.array([d["p0"][0],0,z])-d["p0"]))[1] for z in (-.09,.14))
-    height=min(foot_height(ds["foot_"+side]) for side in ("left","right"))
-    target=min(posed["foot_"+side][end][1] for side in ("left","right") for end in ("start","end"))
-    for d in ds.values():
-        d["p1"][1]+=float(target-height)
-    return ds
+# All 90 paired actuators enter the ranking. Pool subdivisions only within
+# one anatomical muscle. Keep forces additive and activations as arithmetic means.
+GROUPS={
+    "臀大肌":"glmax1 glmax2 glmax3","臀中肌":"glmed1 glmed2 glmed3","臀小肌":"glmin1 glmin2 glmin3",
+    "大收肌":"addmagDist addmagIsch addmagMid addmagProx","胸大肌":"PECM1 PECM2 PECM3",
+    "三角肌":"DELT1 DELT2 DELT3","背阔肌":"LAT1 LAT2 LAT3","肱二头肌":"BIClong BICshort",
+    "肱三头肌":"TRIlong TRIlat TRImed","股二头肌":"bflh bfsh","腓肠肌":"gasmed gaslat",
+    "指浅屈肌":"FDSL FDSR FDSM FDSI","指深屈肌":"FDPL FDPR FDPM FDPI","指伸肌":"EDCL EDCR EDCM EDCI",
+    "股外侧肌":"vaslat","股内侧肌":"vasmed","股中间肌":"vasint","股直肌":"recfem",
+    "半膜肌":"semimem","半腱肌":"semiten","胫骨前肌":"tibant","胫骨后肌":"tibpost","比目鱼肌":"soleus",
+    "肱肌":"BRA","肱桡肌":"BRD","肩胛下肌":"SUBSC","大圆肌":"TMAJ","小圆肌":"TMIN",
+    "冈上肌":"SUPSP","冈下肌":"INFSP","旋前圆肌":"PT","腰大肌":"psoas","髂肌":"iliacus",
+    "长收肌":"addlong","短收肌":"addbrev","梨状肌":"piri","阔筋膜张肌":"tfl","喙肱肌":"CORB",
+    "股薄肌":"grac","缝匠肌":"sart","旋后肌":"SUP","旋前方肌":"PQ","肘肌":"ANC",
+    "腓骨长肌":"perlong","腓骨短肌":"perbrev",
+}
+GROUP_NAME={k:name for name,keys in GROUPS.items() for k in keys.split()}
 
 
-def build_all_opencap_motions():
-    my_profile = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
-    neutral_profile = build_neutral_profile(my_profile)
-    catalog = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
-    osim_engine = OpenSimBiomechEngine()
-
-    bones_neutral_m = solve_skeleton(neutral_profile, gender="male")
-    bones_neutral_f = solve_skeleton(neutral_profile, gender="female")
-
-    exercises_out = {}
-    order_ok = []
-    n_samples = 19
-
-    for spec in OPENCAP_TRIALS:
-        mot_path = OPENCAP_DIR / spec["file"]
-        if not mot_path.exists():
-            print(f"[SKIP] 缺少 OpenCap 文件: {mot_path}")
+def group_rows(raw):
+    groups={}
+    for key in sorted(raw):
+        if not key.endswith("_l"):
             continue
-        print(f"[OPENCAP -> OPENSIM 4.5] {spec['name']} ({spec['file']}) ...", flush=True)
-        _, all_rows = load_mot_file(mot_path)
-        standing_py = float(np.percentile([r.get("pelvis_ty", 0.95) for r in all_rows], 72))
-        cycle_rows = [canonical_row(r) for r in extract_clean_cycle(all_rows, spec["kind"], n_samples=n_samples)]
-
-        ex_entry = {
-            "id": spec["id"],
-            "name": spec["name"],
-            "category": spec["category"],
-            "source_note": spec["source_note"],
-            "biomech_desc": spec["biomech_desc"],
-            "modes": {},
-        }
-
-        # 先对这 19 帧 OpenCap 原生数据统一跑一次 OpenSim 4.5.2（两个展示模式共享真实 OpenCap 关节输入）
-        if spec["airborne"]:
-            for r in cycle_rows:
-                r["_flight"] = r.get("pelvis_ty",0)>standing_py+.09
-        osim_frames = [osim_engine.eval_frame_opensim(r) for r in cycle_rows]
-
-        for mode_key, overlay_mine in (("ideal", False), ("personalized", True)):
-            frames_m = []
-            frames_f = []
-            for f_idx, row in enumerate(cycle_rows):
-                u = f_idx / (len(cycle_rows) - 1)
-                osim_res = osim_frames[f_idx]
-
-                bm, diag_m = solve_skeleton_from_opencap_row(
-                    row, standing_py, spec["airborne"], my_profile, neutral_profile, "male", overlay_mine
-                )
-                deltas_m = mesh_deltas(bones_neutral_m, bm)
-                musc_m = eval_exercise_frame_muscles(catalog, deltas_m, osim_res, bones_neutral_m)
-
-                bf, diag_f = solve_skeleton_from_opencap_row(
-                    row, standing_py, spec["airborne"], my_profile, neutral_profile, "female", overlay_mine
-                )
-                deltas_f = mesh_deltas(bones_neutral_f, bf, True)
-                musc_f = eval_exercise_frame_muscles(catalog,deltas_f,osim_res,bones_neutral_f,"female")
-
-                focus_rows = []
-                for zh_lbl, os_base in spec["focus_muscles"]:
-                    lm = osim_res.get(f"{os_base}_l", {"delta_pct": 0.0, "l_tilde": 1.0})
-                    rm = osim_res.get(f"{os_base}_r", {"delta_pct": 0.0, "l_tilde": 1.0})
-                    focus_rows.append({
-                        "name": zh_lbl,
-                        "osim_id": os_base,
-                        "l_dl": lm["delta_pct"],
-                        "r_dl": rm["delta_pct"],
-                        "l_tilde": lm["l_tilde"],
-                        "r_tilde": rm["l_tilde"],
-                        "asym_pct": round(abs(lm["delta_pct"] - rm["delta_pct"]), 2),
-                    })
-
-                deltas_m_ser = {k: {"p0": v["p0"], "p1": v["p1"], "dq": v["dq"]} for k, v in deltas_m.items()}
-                deltas_f_ser = {k: {"p0": v["p0"], "p1": v["p1"], "dq": v["dq"]} for k, v in deltas_f.items()}
-                frames_m.append({"u": round(u, 4), "diag": diag_m, "focus": focus_rows, "bone_deltas": deltas_m_ser, "muscles": musc_m})
-                frames_f.append({"u": round(u, 4), "diag": diag_f, "focus": focus_rows, "bone_deltas": deltas_f_ser, "muscles": musc_f})
-
-            ex_entry["modes"][mode_key] = {
-                "peak_diag": frames_m[len(frames_m) // 2]["diag"],
-                "peak_focus": frames_m[len(frames_m) // 2]["focus"],
-                "male_frames": frames_m,
-                "female_frames": frames_f,
-            }
-        exercises_out[spec["id"]] = ex_entry
-        order_ok.append(spec["id"])
-
-    payload = {
-        "schema_version": "2.0-stanford-opencap-mot",
-        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "solver": "Stanford OpenCap 真实动捕 (.mot) + OpenSim 4.5.2 (Rajagopal2023 + MoBL_ARMS)",
-        "exercise_order": order_ok,
-        "exercises": exercises_out,
-    }
-    text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    VIEWER_DATA_DIR.mkdir(parents=True, exist_ok=True)
-    (VIEWER_DATA_DIR / "exercises_data.json").write_text(text, encoding="utf-8")
-    if VIEWER_DIST_DATA_DIR.parent.exists():
-        VIEWER_DIST_DATA_DIR.mkdir(parents=True, exist_ok=True)
-        (VIEWER_DIST_DATA_DIR / "exercises_data.json").write_text(text, encoding="utf-8")
-    print(f"[ALL OPENCAP DONE] {len(order_ok)} 项 Stanford OpenCap 真实动捕求解完成！exercises_data.json = {len(text)/1024/1024:.2f} MB", flush=True)
+        k=key[:-2]
+        groups.setdefault(GROUP_NAME.get(k,k),[]).append(k)
+    focus={}
+    for name,ids in groups.items():
+        x=dict(name=name,osim_id="/".join(ids))
+        for s in "lr":
+            x[s+"_activation"]=round(sum(raw[k+"_"+s]["activation"] for k in ids)/len(ids),3)
+            x[s+"_n"]=round(sum(raw[k+"_"+s]["force_n"] for k in ids),2)
+        x["asym_pct"]=round(abs(x["l_activation"]-x["r_activation"]),3)
+        focus[name]=x
+    return focus
 
 
-if __name__ == "__main__":
-    build_all_opencap_motions()
+def rank_cycle(frames):
+    measurements={}
+    for group in frames[0]:
+        a=np.array([[r[group][k] for k in ("l_activation","r_activation","l_n","r_n")] for r in frames])
+        # Uniform samples including both ends. Trapezoidal time average.
+        l,r,lf,rf=(.5*(a[1:]+a[:-1])).mean(axis=0)
+        measurements[group]=dict(activation=round((l+r)/2,3),force_n=round((lf+rf)/2,2),
+            asym_pp=round(abs(r-l),3),left_n=round(lf,2),right_n=round(rf,2))
+    return dict(sorted(measurements.items(),key=lambda item:-item[1]["force_n"]))
+
+
+def write_motion(engine,kind):
+    rows=fitted_rows(kind)
+    if kind=="row":
+        # Hold a constant hinge throughout. Use the most restrictive frame
+        # for balance and repeat the arm fit at the revised trunk angle.
+        first=dict(rows[0])
+        engine.balance_pose(first,kind)
+        pitch=-first["pelvis_tilt"]
+        for i,r in enumerate(rows):
+            r["pelvis_tilt"]=-pitch
+            t,pole,_=grip_curve(kind,.5-.5*math.cos(i*math.pi/12),pitch)
+            angles=arm_angles(*elbow_ik(np.array(t),np.array(pole),.291,.344))
+            for s in "lr":
+                r["ankle_angle_"+s]=pitch+r["knee_angle_"+s]-r["hip_flexion_"+s]
+                for k,v in zip(("arm_flex","arm_add","arm_rot","elbow_flex"),angles):
+                    r[k+"_"+s]=float(v)
+    for row in rows:
+        engine.root_translation(row,kind)
+    keys=[c.getName() for c in engine.lower_model.getCoordinateSet()
+          if not c.getName().endswith("_beta") and c.getName()!="lumbar_rotation"]
+    assert len(keys)==36 and all(set(row)=={"time",*keys} for row in rows)
+    keys=["time"]+keys
+    lines=["fitness_"+kind,"version=1","nRows=25","nColumns=37","inDegrees=yes","endheader","\t".join(keys)]
+    lines.extend("\t".join(f"{r[k]:.9f}" for k in keys) for r in rows)
+    path=FITNESS_DIR/("fitness_"+kind+".mot")
+    path.write_text("\n".join(lines)+"\n",encoding="ascii")
+    return read_motion(engine, kind)
+
+
+def read_motion(engine, kind):
+    """Use the exact frozen samples. Never refit or rewrite the V11 MOTs."""
+    import opensim as osim
+    path = FITNESS_DIR / ("fitness_" + kind + ".mot")
+    keys = ["time"] + [c.getName() for c in engine.lower_model.getCoordinateSet()
+                      if not c.getName().endswith("_beta") and c.getName() != "lumbar_rotation"]
+    prev=Path.cwd()
+    try:
+        os.chdir(path.parent)
+        tab=osim.TimeSeriesTable(path.name)
+        assert tab.getNumRows()==25 and tab.getNumColumns()==36
+        assert list(tab.getColumnLabels())==keys[1:]
+    finally:
+        os.chdir(prev)
+    cols,loaded=load_mot_file(path)
+    assert cols == keys and len(loaded) == 25
+    vals=np.array([[r[k] for k in keys] for r in loaded])
+    assert np.isfinite(vals).all() and np.allclose(vals[0,1:],vals[-1,1:]) and (np.diff(vals[:,0])>0).all()
+    return loaded
+
+
+def solve_standard(engine, kind, rows, n, catalog):
+    out={"male_frames":[],"female_frames":[],"solutions":[]}
+    sequence=[]
+    floor_offsets={}
+    # The 3 s sample is the 0 s pose at the next cycle boundary. Check the
+    # source first; never close a non-periodic trajectory or edit its MOT.
+    if len(rows) != 25 or rows[0]["time"] != 0. or rows[-1]["time"] != 3.:
+        raise ValueError(f"Unexpected cycle duration or samples: {kind}")
+    for key, value in rows[0].items():
+        if key == "time":
+            continue
+        tol = 1e-8 if key in ("pelvis_tx", "pelvis_ty", "pelvis_tz") else 1e-5
+        if not math.isclose(value, rows[-1][key], rel_tol=0., abs_tol=tol):
+            raise ValueError(f"Non-periodic motion: {kind} {key}")
+    out["source_end_row"] = dict(rows[-1])
+    for idx,base in enumerate(rows):
+        if idx == len(rows) - 1:
+            # Reuse the calibrated coordinates, including the initial deadlift
+            # grasp. Fitting again with the post-calibration reach moves the
+            # bar. Keep the final timestamp and solve forces/diagnostics anew.
+            base = dict(rows[0], time=base["time"])
+            r = dict(out["solutions"][0]["row"], time=base["time"])
+        else:
+            r = dict(base)
+            if idx==0 and kind=="deadlift":
+                engine._floor_grasp(r)
+        # Isolate the two boundary solves from intermediate OpenSim assembly
+        # and muscle path history. Both start with identical fresh models.
+        solver = engine
+        if idx in (0, len(rows) - 1):
+            solver = OpenSimBiomechEngine()
+            if kind == "deadlift":
+                solver._floor_grasp(r)
+        raw=solver.eval_frame_opensim(r,kind)
+        groups=group_rows(raw)
+        sequence.append(groups)
+        out["solutions"].append(dict(row=r,diagnostics=solver.diagnostics,
+              muscles={k:[v["activation"],v["force_n"],v["passive_n"]] for k,v in raw.items()}))
+        phase=idx/(len(rows)-1)
+        for gender in ("male","female"):
+            if kind=="deadlift" and idx==0:
+                floor_offsets[gender]=floor_pitch(catalog,n,n,gender,r,base)
+            ds,diag=render_pose(catalog,n,n,gender,kind,r,base,.5-.5*math.cos(phase*2*math.pi),
+                floor_offsets.get(gender,0.))
+            diag["residual_nm"]=max(solver.diagnostics["residuals_nm"])
+            diag["support_nm"]=max(map(abs,solver.diagnostics["support_moment_nm"]))
+            muscles=eval_exercise_frame_muscles(catalog,ds,raw,gender)
+            deltas={k:{f:d[f] for f in ("p0","p1","dq")} for k,d in ds.items()}
+            out[gender+"_frames"].append(dict(u=phase,diag=diag,bone_deltas=deltas,muscles=muscles))
+    start, end = out["solutions"][0], out["solutions"][-1]
+    if start["muscles"] != end["muscles"] or start["diagnostics"] != end["diagnostics"]:
+        raise ArithmeticError(f"Non-periodic OpenSim solution: {kind}")
+    for gender in ("male", "female"):
+        frames = out[gender + "_frames"]
+        if any(frames[0][k] != frames[-1][k] for k in ("bone_deltas", "muscles", "diag")):
+            raise ArithmeticError(f"Non-periodic mesh: {kind} {gender}")
+    out["cycle_ranking"]=rank_cycle(sequence)
+    names=list(out["cycle_ranking"])[:5]
+    for gender in ("male","female"):
+        for frame,groups in zip(out[gender+"_frames"],sequence):
+            frame["focus"]=[groups[k] for k in names]
+    out["peak_diag"]=out["male_frames"][12]["diag"]
+    out["peak_focus"]=out["male_frames"][12]["focus"]
+    print(kind,list(out["cycle_ranking"].items())[:5],flush=True)
+    return out
+
+
+def build_fitness(*, output_dir=VIEWER_DATA_DIR, refit=False):
+    import opensim as osim
+    if osim.__version__!="4.5.2":
+        raise RuntimeError("OpenSim 4.5.2 required")
+    if refit:
+        FITNESS_DIR.mkdir(exist_ok=True,parents=True)
+    profile=json.loads(PROFILE_PATH.read_text("utf-8"))
+    neutral=build_neutral_profile(profile)
+    catalog=prepare_catalog(json.loads(CATALOG_PATH.read_text("utf-8")),solve_skeleton(neutral))
+    engine=OpenSimBiomechEngine()
+    exercises={}
+    get_motion = write_motion if refit else read_motion
+    if not engine.ready or not engine.arm_model:
+        raise RuntimeError("Install both OpenSim models under simtk/ first")
+    trials = {k: get_motion(engine, k) for k in SPECS}
+    for kind,(name,weight,desc) in SPECS.items():
+        key="fitness_"+kind
+        modes = {"ideal": solve_standard(engine, kind, trials[kind], neutral, catalog)}
+        exercises[key]=dict(id=key,name=name,category="健身无氧",boundary=boundary(kind),duration_s=3.,
+            source_note="OpenCap 节律与关键帧拟合" if kind=="squat" else "生物力学关键帧拟合",
+            biomech_desc=("自重 " if kind=="pullup" else "杠铃 ")+str(weight)+" kg · "+desc,modes=modes)
+    payload=dict(schema_version="11.0-fitness",solver="OpenSim 4.5.2 · 关键帧拟合与准静态优化",
+                 exercise_order=list(exercises),exercises=exercises)
+    data=json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(",",":"))
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir/"exercises_data.json").write_text(data,"utf-8")
+    print("OK",len(data),"characters",flush=True)
+
+
+if __name__=="__main__":
+    parser = argparse.ArgumentParser(description="重新求解六项标准健身动作")
+    parser.add_argument("--output-dir", type=Path, default=VIEWER_DATA_DIR)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--data-only", action="store_true", help="读取已有的标准 MOT（默认）")
+    modes.add_argument("--refit", action="store_true", help="重新拟合并覆盖六个标准 MOT")
+    args = parser.parse_args()
+    build_fitness(output_dir=args.output_dir, refit=args.refit)

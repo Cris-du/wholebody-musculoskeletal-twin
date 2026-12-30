@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="/favicon.png?v=10">
+  <script>
+    const preference = new URLSearchParams(location.search).get('theme')
+    try {
+      const theme = preference || localStorage.getItem('msk-theme')
+      if (theme === 'dark') document.documentElement.dataset.theme = theme
+    } catch { /* 私密浏览 */ }
+  </script>
+  <title>全身肌肉骨骼数字孪生 · 男女双模型 3D 工作站</title>
+  <script type="module" crossorigin src="/assets/index-CqugizSt.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-4YssQhiL.css">
+</head>
+<body>
+  <div id="app">
+    <!-- 顶部栏 -->
+    <header class="topbar">
+      <div class="brand">
+        <img class="dot" src="/app_icon.svg?v=10" alt="">
+        <div>
+          <div class="brand-title">肌骨数字孪生</div>
+          <div class="brand-sub" id="profileMetaText">正在载入解剖模型</div>
+        </div>
+      </div>
+
+      <!-- 静态分析与健身无氧切换 -->
+      <div class="mode-switch">
+        <button class="mode-btn active" data-appmode="static">静态体态</button>
+        <button class="mode-btn" data-appmode="exercise">健身无氧</button>
+      </div>
+
+      <!-- 男女双模型切换器 -->
+      <div class="gender-switch">
+        <button class="gender-btn active" data-gender="male">男性</button>
+        <button class="gender-btn" data-gender="female">女性</button>
+      </div>
+
+      <div class="camera-presets">
+        <button class="cam-btn active" data-cam="full">全身</button>
+        <button class="cam-btn" data-cam="face">颅颌</button>
+        <button class="cam-btn" data-cam="neck_shoulder">颈肩背</button>
+        <button class="cam-btn" data-cam="spine">胸腰脊柱</button>
+        <button class="cam-btn" data-cam="pelvis_legs">骨盆下肢</button>
+        <button class="cam-btn" data-cam="back">背面</button>
+
+      </div>
+
+      <div class="top-actions">
+        <button id="btnSpineXrayMode" class="cam-btn">脊柱透视</button>
+        <button id="btnBoneDrag" class="cam-btn" aria-pressed="false" title="穿透肌肉，直接拖动骨骼">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>骨骼拖拽</button>
+        <button class="theme-switch" title="切换主题" aria-label="切换主题"></button>
+        <button id="btnReloadData" aria-label="刷新模型" class="cam-btn" title="刷新模型"></button>
+      </div>
+    </header>
+
+    <!-- 主体 3D 画布 + 左右悬浮面板 -->
+    <main class="workspace">
+      <div id="canvas-wrap">
+        <canvas id="three-canvas"></canvas>
+        <!-- 加载遮罩 -->
+        <div id="loadingOverlay" class="loading-overlay">
+          <div class="loader-box">
+            <div class="spinner"></div>
+            <div id="loadingText">正在加载 Z-Anatomy 100% 纯净解剖模型（317 块骨骼/软骨 + 462 块骨骼肌 + 207 件附属结构）...</div>
+          </div>
+        </div>
+        <!-- 悬停提示 -->
+        <div id="hover-tooltip" class="hover-tooltip hidden"></div>
+        <!-- 3D 视口操作提示胶囊 -->
+        <div class="nav-hint-pill" id="navHintPill">左键旋转　·　滚轮缩放　·　<strong>Ctrl + 左键</strong> 或右键平移</div>
+        <div id="customBar" class="hidden" role="toolbar" aria-label="自定义体态操作">
+          <strong id="poseState">自定义体态</strong>
+          <button id="btnUndo" title="撤销上一次调节（Ctrl+Z）" aria-keyshortcuts="Control+Z">↶ 撤销</button>
+          <button id="btnRestorePose">恢复示范体态</button>
+          <button id="btnNeutral">归零中立</button>
+          <button id="btnImportPose">导入 JSON</button>
+          <button id="btnExportPose">导出 JSON</button>
+        </div>
+        <div id="jsonDropHint" class="hidden" role="status">松开文件，在工作台预览 JSON</div>
+        <!-- 网页式右侧竖向滚动条（放大后上下拖看全身） -->
+        <div class="viewport-scrollbar v-bar" id="viewScrollYTrack" title="上下拖动平移视角（从头到脚）">
+          <span class="sb-cap">头</span>
+          <div class="sb-rail" id="viewScrollYRail">
+            <div class="sb-thumb" id="viewScrollYThumb"></div>
+          </div>
+          <span class="sb-cap">足</span>
+        </div>
+        <!-- 网页式底部横向滚动条（放大后左右拖看细节） -->
+        <div class="viewport-scrollbar h-bar" id="viewScrollXTrack" title="左右拖动平移视角">
+          <span class="sb-cap">‹</span>
+          <div class="sb-rail" id="viewScrollXRail">
+            <div class="sb-thumb" id="viewScrollXThumb"></div>
+          </div>
+          <span class="sb-cap">›</span>
+        </div>
+        <!-- 底部颜色图例 -->
+        <div class="legend-card" id="legendCard">
+          <div class="legend-title" id="legendTitle">肌肉长度变化（相对标准中立位 ΔL%）</div>
+          <div class="legend-bar" id="legendBar"></div>
+          <div class="legend-labels" id="legendLabels">
+            <span>-10% 显著缩短（紧）</span>
+            <span>0% 中立</span>
+            <span>+10% 显著拉长（弱）</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 左侧控制与全量肌肉检索榜单 -->
+      <aside class="panel panel-left">
+        <!-- 健身无氧动作库 -->
+        <section class="panel-sec hidden" id="exerciseControlSec">
+          <div class="sec-title icon-motion">
+            <span>健身无氧动作库</span>
+            <span class="mini-stat">拟合 · MOT</span>
+          </div>
+          <div class="ex-grid" id="exerciseBtnGrid"></div>
+          <div class="ex-desc" id="exerciseDescText"></div>
+        </section>
+
+        <section class="panel-sec">
+          <div class="sec-title icon-layers">
+            <span>解剖分层</span>
+            <span class="mini-stat" id="visibleCountBadge">0 / 669 件显示</span>
+          </div>
+          <!-- 一键逐层剥离快捷栏 -->
+          <div class="peel-presets">
+            <button class="chip active" data-layer-preset="all_muscles" title="显示表+中+深全部纯骨骼肌（隐藏遮挡筋膜）">全肌肉</button>
+            <button class="chip" data-layer-preset="mid_deep" title="剥掉表层，清晰看中层与深层肌肉">剥表层</button>
+            <button class="chip" data-layer-preset="deep_only" title="只留紧贴骨骼的最深层肌肉">仅深层</button>
+            <button class="chip" data-layer-preset="bones_only" title="隐藏全部肌肉，纯净看骨骼脊柱">纯骨骼</button>
+          </div>
+          <div class="slider-row">
+            <label>肌肉不透明度 <strong id="muscleOpacityVal">100%</strong></label>
+            <input type="range" id="muscleOpacity" min="0" max="100" value="100" />
+          </div>
+          <div class="toggle-grid">
+            <label class="chk"><input type="checkbox" id="chkSup" checked /> 表层肌肉</label>
+            <label class="chk"><input type="checkbox" id="chkMid" checked /> 中层肌肉</label>
+            <label class="chk"><input type="checkbox" id="chkDeep" checked /> 深层肌肉</label>
+            <label class="chk"><input type="checkbox" id="chkFascia" /> 筋膜/滑囊/腱鞘</label>
+            <label class="chk"><input type="checkbox" id="chkBones" checked /> 骨骼与椎间盘</label>
+            <label class="chk"><input type="checkbox" id="chkWireSpine" /> 脊柱中轴线</label>
+            <label class="chk"><input type="checkbox" id="chkFaceGuides" /> 颅颌水平辅助线</label>
+            <label class="chk"><input type="checkbox" id="chkLRMarkers" checked /> L/R 左右方位标</label>
+          </div>
+        </section>
+
+        <section class="panel-sec">
+          <div class="sec-title icon-color">着色分析模式</div>
+          <div class="seg-control">
+            <button class="seg-btn active" data-mode="length">结构长度</button>
+            <button class="seg-btn" data-mode="tension">代偿紧张度</button>
+            <button class="seg-btn" data-mode="active">OpenSim 主动发力</button>
+          </div>
+        </section>
+
+        <section class="panel-sec">
+          <div class="sec-title icon-catalog">肌肉与附属结构</div>
+          <label class="search"><input type="text" id="muscleSearchInput" class="search-input" placeholder="搜索中文或英文名称" /></label>
+          <div class="region-chips">
+            <button class="chip active" data-region="all">全身</button>
+            <button class="chip" data-region="face_jaw">面颌</button>
+            <button class="chip" data-region="neck">颈部</button>
+            <button class="chip" data-region="shoulder_arm">肩臂手</button>
+            <button class="chip" data-region="spine_core">脊柱核心</button>
+            <button class="chip" data-region="pelvis_hip">骨盆髋</button>
+            <button class="chip" data-region="legs_feet">下肢足</button>
+          </div>
+        </section>
+
+        <section class="panel-sec list-sec">
+          <div class="list-tabs">
+            <button class="tab-btn active" data-tab="short">紧缩排行</button>
+            <button class="tab-btn" data-tab="long">拉长排行</button>
+            <button class="tab-btn" data-tab="asym">左右不对称</button>
+          </div>
+          <div id="muscleList" class="muscle-list"></div>
+        </section>
+      </aside>
+
+      <!-- 右侧肌肉详情、剥皮工具与面部/体态指标卡片 -->
+      <aside class="panel panel-right">
+        <!-- 运动模式专属：OpenSim 4.5 准静态监测面板 -->
+        <section class="panel-sec hidden" id="exerciseBiomechSec">
+          <div class="sec-title icon-monitor">
+            <span>OpenSim 动作监测</span>
+            <span class="mini-stat" id="exPhaseTag">拟合周期 50%</span>
+          </div>
+          <div id="exDiagGrid" class="summary-grid"></div>
+          <div class="sec-title subheading">
+            <span>激活度与主动肌力 · 模型估算</span>
+          </div>
+          <div id="exFocusTable" class="ex-focus-table"></div>
+        </section>
+
+        <section class="panel-sec" id="staticSummarySec">
+          <div class="sec-title icon-posture">体态概览</div>
+          <div id="bodySummaryGrid" class="summary-grid"></div>
+        </section>
+
+        <section class="panel-sec detail-sec">
+          <div class="sec-title icon-target">
+            <span>选中结构</span>
+            <button id="btnRestoreHidden" class="mini-btn hidden">恢复隐藏 (0)</button>
+          </div>
+          <div id="boneDetail" class="hidden">
+            <div class="adjust-head"><strong id="boneName"></strong><span id="dragStatus"></span></div>
+            <div id="boneNumbers"></div>
+            <div class="adjust-note" id="boneHint"></div>
+          </div>
+          <div id="muscleDetailEmpty" class="empty-hint">
+            点选模型或检索 462 块骨骼肌和 207 件附属结构，可隐藏表层并观察深层。
+          </div>
+          <div id="muscleDetailCard" class="detail-card hidden">
+            <div class="detail-head">
+              <div>
+                <div class="detail-zh" id="dNameZh">-</div>
+                <div class="detail-en" id="dNameEn">-</div>
+              </div>
+              <span class="badge" id="dRegionBadge">-</span>
+            </div>
+            <section id="adjustCard" class="hidden" aria-label="肌肉长度调节">
+              <div class="adjust-head"><strong id="adjustValue"></strong><span id="adjustRange"></span></div>
+              <div class="adjust-control">
+                <button id="btnShorten" aria-label="缩短 1%">− 缩短</button>
+                <div id="adjustRail">
+                  <div id="adjustTicks" aria-hidden="true"></div>
+                  <input id="adjustSlider" type="range" min="-15" max="18" step="1" value="0" aria-label="目标长度变化百分比" />
+                  <span class="zero-label">0</span>
+                </div>
+                <button id="btnLengthen" aria-label="拉长 1%">+ 拉长</button>
+              </div>
+              <div class="adjust-tools">
+                <button id="btnResetMuscle">重置本肌</button>
+                <span id="lockCount"></span>
+                <button id="btnClearLocks">清除全部</button>
+              </div>
+              <div id="adjustHint" class="adjust-note" role="status"></div>
+            </section>
+            <div id="fixedHint" class="adjust-note hidden"></div>
+            <div class="peel-actions">
+              <button id="btnHideSelected" class="peel-btn">隐藏选中项</button>
+              <button id="btnIsolateSelected" class="peel-btn">单独显示</button>
+            </div>
+            <div class="status-pill" id="dStatusPill">-</div><div id="forceDetail"></div>
+            <div class="metrics-grid">
+              <div class="metric-box">
+                <div class="m-label">长度变化 ΔL%</div>
+                <div class="m-val" id="dDeltaPct">-</div>
+              </div>
+              <div class="metric-box">
+                <div class="m-label">代偿指数</div>
+                <div class="m-val" id="dTension">-</div>
+              </div>
+              <div class="metric-box">
+                <div class="m-label">当前 / 中立长度</div>
+                <div class="m-val-sm" id="dLengthMm">-</div>
+              </div>
+            </div>
+            <div class="lr-compare">
+              <div class="lr-title">左右对称对比</div>
+              <div class="lr-row">
+                <span>左侧</span>
+                <div class="lr-track"><div class="lr-fill" id="lrBarLeft"></div></div>
+                <strong id="lrValLeft">-</strong>
+              </div>
+              <div class="lr-row">
+                <span>右侧</span>
+                <div class="lr-track"><div class="lr-fill" id="lrBarRight"></div></div>
+                <strong id="lrValRight">-</strong>
+              </div>
+            </div>
+            <div class="detail-desc" id="dDesc">-</div>
+          </div>
+        </section>
+
+        <section class="panel-sec" id="jsonCard">
+          <div class="sec-title icon-json">
+            <span>JSON 与 AI 协同</span>
+            <span id="templateStatus" class="mini-stat" role="status">默认中立隐私模板</span>
+          </div>
+          <div class="json-actions">
+            <button id="btnOpenJSON" class="accent-btn" disabled>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+              导入 / 粘贴 JSON
+            </button>
+            <div class="template-split">
+              <button id="btnCopyTemplate" title="复制中立隐私模板">复制 AI 模板</button>
+              <button id="btnTemplateOptions" aria-label="选择 AI 模板" aria-controls="templateOptions" aria-expanded="false">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m2 4 4 4 4-4"/></svg>
+              </button>
+            </div>
+          </div>
+          <div id="templateOptions" class="hidden">
+            <button id="btnNeutralTemplate">中立隐私模板 <small>默认 · 示例体格与中立曲度</small></button>
+            <button id="btnCurrentTemplate">当前体态微调模板 <small>含静态体态和体格，请谨慎分享</small></button>
+          </div>
+          <div class="mesh-credit">网格 · Z-Anatomy / BodyParts3D (CC BY-SA 4.0)</div>
+        </section>
+      </aside>
+    </main>
+
+    <!-- 底部姿态与动态动作播放控制栏 -->
+    <footer class="bottom-bar">
+      <div id="staticBottomControls">
+        <div class="pose-select-wrap">
+          <span class="pose-label">目标姿态</span>
+          <select id="targetPoseSelect"></select>
+        </div>
+        <div class="morph-wrap">
+          <span class="morph-end" id="morphFromLabel">示范体态</span>
+          <input type="range" id="morphSlider" min="0" max="100" value="0" />
+          <span class="morph-end" id="morphToLabel">目标姿态</span>
+          <strong class="morph-pct" id="morphPctVal">0%</strong>
+        </div>
+        <div class="pose-note" id="poseNoteText">拖动滑块，实时观察骨骼肌的红蓝伸缩变化。</div>
+      </div>
+
+      <div id="exerciseBottomControls" class="hidden">
+        <button id="btnExPlayPause" class="accent-btn">暂停动作</button>
+        <div class="speed-group">
+          <button class="spd-btn" data-spd="0.25">0.25x 慢放</button>
+          <button class="spd-btn active" data-spd="0.5">0.5x</button>
+          <button class="spd-btn" data-spd="1.0">1.0x</button>
+        </div>
+        <div class="morph-wrap">
+          <span class="morph-end">0%</span>
+          <input type="range" id="exPhaseSlider" min="0" max="100" value="50" />
+          <span class="morph-end">周期进度</span>
+          <strong class="morph-pct" id="exPhasePctVal">50%</strong>
+        </div>
+        <div class="pose-note" id="exSolverNote">关键帧拟合 · OpenSim 4.5.2 准静态估算 · 标准动作模拟，未实测运动或肌电。</div>
+      </div>
+    </footer>
+  </div>
+
+  <dialog id="jsonWorkbench" aria-labelledby="workbenchTitle">
+    <header class="workbench-head">
+      <div>
+        <h2 id="workbenchTitle" class="sec-title icon-json">JSON 档案工作台</h2>
+        <p id="jsonContext"></p>
+      </div>
+      <button id="btnCloseJSON" aria-label="关闭工作台">×</button>
+    </header>
+    <div class="json-modes" role="radiogroup" aria-label="导入方式">
+      <label><input type="radio" name="importMode" value="overlay" checked>
+        <strong>基于当前叠加</strong><span>推荐 · 支持 AI 局部补丁</span>
+      </label>
+      <label><input type="radio" name="importMode" value="replace">
+        <strong>完整替换</strong><span>中立位补齐缺省</span>
+      </label>
+    </div>
+    <div class="json-columns">
+      <section class="json-editor">
+        <div class="json-heading">
+          <label for="jsonInput">档案内容</label>
+          <input type="file" id="jsonFile" accept=".json,application/json" hidden>
+          <button id="btnChooseJSON">选择 .json 文件</button>
+          <button id="btnFillJSON">填入当前导出 JSON</button>
+          <button id="btnClearJSON">清空</button>
+        </div>
+        <textarea id="jsonInput" spellcheck="false" autocomplete="off" autocapitalize="off" autofocus
+          placeholder="粘贴 AI 回复或 JSON，可保留说明文字与 Markdown 代码围栏。&#10;&#10;例如&#10;{&#10;  &quot;shoulders&quot;: {&#10;    &quot;left&quot;: { &quot;elevation_mm&quot;: 8 }&#10;  }&#10;}"></textarea>
+      </section>
+      <section class="json-preview" aria-label="解析结果">
+        <div class="json-heading"><span>变更预览</span><span id="jsonStatus" role="status"></span></div>
+        <div id="jsonResults">
+          <p id="jsonSummary"></p>
+          <div id="jsonWarnings"></div>
+          <div id="jsonLimits"></div>
+          <div id="jsonChanges"></div>
+        </div>
+      </section>
+    </div>
+    <div class="json-recent"><strong>最近方案</strong><div id="recentPoses"></div></div>
+    <footer class="json-footer">
+      <label class="chk"><input type="checkbox" id="jsonClamp" checked>按生理范围安全夹紧</label>
+      <span>应用后可按 Ctrl+Z 撤销</span>
+      <button id="btnSavePose">暂存方案</button>
+      <button id="btnApplyPose" class="accent-btn" disabled>应用到 3D</button>
+    </footer>
+  </dialog>
+  <dialog id="exportFallback" aria-labelledby="copyTitle">
+    <h3 id="copyTitle">自定义体态 JSON</h3>
+    <p id="copyHint"></p>
+    <textarea id="exportText" readonly spellcheck="false" autocomplete="off" aria-label="手动复制内容"></textarea>
+    <div><button id="btnCopyPose" class="accent-btn">复制全部</button><button id="btnCloseExport">关闭</button></div>
+  </dialog>
+
+</body>
+</html>

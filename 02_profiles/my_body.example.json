@@ -1,201 +1,200 @@
 {
   "meta": {
-    "profile_id": "demo_sample_profile",
-    "version": "1.0.0",
-    "updated_at": "2026-12-27",
-    "display_name": "虚构示范体态",
+    "profile_id": "demo_synthetic_v18",
+    "display_name": "虚拟示范体态",
+    "version": "18.0",
     "source_imaging": [],
-    "clinical_notes": ""
+    "clinical_notes": "教学用虚拟示例。中立基准上对称调整头部与双肩，未使用影像或测量记录。"
   },
   "anthropometry": {
-    "height_cm": 175.0,
-    "weight_kg": 68.0,
-    "shoulder_width_cm": 43.0,
-    "pelvis_width_cm": 30.0
+    "height_cm": 170,
+    "weight_kg": 65,
+    "shoulder_width_cm": 40,
+    "pelvis_width_cm": 32
   },
   "face_and_jaw": {
-    "cranial_roll_deg": 2.0,
-    "cranial_yaw_deg": -2.0,
-    "cranial_pitch_deg": -4.0,
-    "head_forward_shift_mm": 14.0,
-    "mandible_shift_x_mm": -2.5,
-    "mandible_shift_z_mm": -1.0,
-    "mandible_roll_deg": 2.0,
-    "mandible_yaw_deg": -2.0,
+    "cranial_roll_deg": 0.0,
+    "cranial_yaw_deg": 0.0,
+    "cranial_pitch_deg": 0.0,
+    "head_forward_shift_mm": 12,
+    "mandible_shift_x_mm": 0.0,
+    "mandible_shift_z_mm": 0.0,
+    "mandible_roll_deg": 0.0,
+    "mandible_yaw_deg": 0.0,
     "jaw_open_deg": 0.0,
-    "masseter_volume_left": 0.95,
-    "masseter_volume_right": 1.14,
-    "cheek_asymmetry_mm": -2.0,
-    "eye_roll_deg": 1.5,
-    "mouth_roll_deg": 2.0,
-    "nose_deviation_deg": -1.2
+    "masseter_volume_left": 1.0,
+    "masseter_volume_right": 1.0,
+    "cheek_asymmetry_mm": 0.0,
+    "eye_roll_deg": 0.0,
+    "mouth_roll_deg": 0.0,
+    "nose_deviation_deg": 0.0
   },
   "cervical": {
     "C1": {
-      "lateral_bend_deg": -1.2,
-      "flexion_deg": -3.5,
-      "axial_rot_deg": 1.8
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": -2.0,
+      "axial_rot_deg": 0.0
     },
     "C2": {
-      "lateral_bend_deg": -0.8,
-      "flexion_deg": -1.5,
-      "axial_rot_deg": 1.2
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": -2.5,
+      "axial_rot_deg": 0.0
     },
     "C3": {
-      "lateral_bend_deg": 0.2,
-      "flexion_deg": 0.5,
-      "axial_rot_deg": 0.4
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": -2.8,
+      "axial_rot_deg": 0.0
     },
     "C4": {
-      "lateral_bend_deg": 0.6,
-      "flexion_deg": 1.2,
-      "axial_rot_deg": -0.4
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": -2.8,
+      "axial_rot_deg": 0.0
     },
     "C5": {
-      "lateral_bend_deg": 0.6,
-      "flexion_deg": 1.4,
-      "axial_rot_deg": -0.8
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": -2.5,
+      "axial_rot_deg": 0.0
     },
     "C6": {
-      "lateral_bend_deg": 0.4,
-      "flexion_deg": 1.2,
-      "axial_rot_deg": -0.6
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": -2.2,
+      "axial_rot_deg": 0.0
     },
     "C7": {
       "lateral_bend_deg": 0.0,
-      "flexion_deg": 0.8,
-      "axial_rot_deg": -0.4
+      "flexion_deg": -1.8,
+      "axial_rot_deg": 0.0
     }
   },
   "thoracic": {
     "T1": {
-      "lateral_bend_deg": -0.8,
+      "lateral_bend_deg": 0.0,
       "flexion_deg": 1.6,
-      "axial_rot_deg": -0.5
+      "axial_rot_deg": 0.0
     },
     "T2": {
-      "lateral_bend_deg": -1.1,
+      "lateral_bend_deg": 0.0,
       "flexion_deg": 2.2,
-      "axial_rot_deg": -1.0
+      "axial_rot_deg": 0.0
     },
     "T3": {
-      "lateral_bend_deg": -1.1,
-      "flexion_deg": 2.6,
-      "axial_rot_deg": -1.5
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": 2.8,
+      "axial_rot_deg": 0.0
     },
     "T4": {
-      "lateral_bend_deg": -0.7,
-      "flexion_deg": 2.8,
-      "axial_rot_deg": -2.0
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": 3.0,
+      "axial_rot_deg": 0.0
     },
     "T5": {
-      "lateral_bend_deg": 0.3,
-      "flexion_deg": 3.0,
-      "axial_rot_deg": -2.4
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": 4.2,
+      "axial_rot_deg": 0.0
     },
     "T6": {
-      "lateral_bend_deg": 1.0,
-      "flexion_deg": 2.8,
-      "axial_rot_deg": -2.6
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": 4.0,
+      "axial_rot_deg": 0.0
     },
     "T7": {
-      "lateral_bend_deg": 1.2,
-      "flexion_deg": 2.4,
-      "axial_rot_deg": -2.0
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": 2.6,
+      "axial_rot_deg": 0.0
     },
     "T8": {
-      "lateral_bend_deg": 1.1,
-      "flexion_deg": 2.0,
-      "axial_rot_deg": -1.4
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": 2.2,
+      "axial_rot_deg": 0.0
     },
     "T9": {
-      "lateral_bend_deg": 0.7,
-      "flexion_deg": 1.5,
-      "axial_rot_deg": -0.8
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": 1.8,
+      "axial_rot_deg": 0.0
     },
     "T10": {
-      "lateral_bend_deg": 0.3,
-      "flexion_deg": 1.0,
-      "axial_rot_deg": -0.2
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": 1.2,
+      "axial_rot_deg": 0.0
     },
     "T11": {
-      "lateral_bend_deg": -0.3,
-      "flexion_deg": 0.6,
-      "axial_rot_deg": 0.4
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": 0.8,
+      "axial_rot_deg": 0.0
     },
     "T12": {
-      "lateral_bend_deg": -0.7,
-      "flexion_deg": 0.2,
-      "axial_rot_deg": 0.8
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": 0.4,
+      "axial_rot_deg": 0.0
     }
   },
   "lumbar": {
     "L1": {
-      "lateral_bend_deg": -0.9,
-      "flexion_deg": -2.4,
-      "axial_rot_deg": 1.2
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": -2.5,
+      "axial_rot_deg": 0.0
     },
     "L2": {
-      "lateral_bend_deg": -0.4,
-      "flexion_deg": -4.2,
-      "axial_rot_deg": 1.5
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": -4.0,
+      "axial_rot_deg": 0.0
     },
     "L3": {
-      "lateral_bend_deg": 0.6,
-      "flexion_deg": -6.0,
-      "axial_rot_deg": 1.2
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": -5.5,
+      "axial_rot_deg": 0.0
     },
     "L4": {
-      "lateral_bend_deg": 0.9,
-      "flexion_deg": -7.8,
-      "axial_rot_deg": 0.6
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": -7.0,
+      "axial_rot_deg": 0.0
     },
     "L5": {
-      "lateral_bend_deg": 0.4,
-      "flexion_deg": -9.0,
-      "axial_rot_deg": 0.3
+      "lateral_bend_deg": 0.0,
+      "flexion_deg": -8.0,
+      "axial_rot_deg": 0.0
     }
   },
   "shoulders": {
     "left": {
-      "elevation_mm": -6.0,
-      "protraction_mm": 12.0,
-      "internal_rot_deg": 10.0,
-      "winging_deg": 4.0,
+      "elevation_mm": 0.0,
+      "protraction_mm": 8,
+      "internal_rot_deg": 0.0,
+      "winging_deg": 0.0,
       "abduction_deg": 4.0
     },
     "right": {
-      "elevation_mm": 7.0,
-      "protraction_mm": 14.0,
-      "internal_rot_deg": 13.0,
-      "winging_deg": 5.5,
-      "abduction_deg": 5.0
+      "elevation_mm": 0.0,
+      "protraction_mm": 8,
+      "internal_rot_deg": 0.0,
+      "winging_deg": 0.0,
+      "abduction_deg": 4.0
     }
   },
   "pelvis": {
-    "anterior_tilt_deg": 7.5,
-    "lateral_tilt_deg": 1.8,
-    "axial_rot_deg": 2.5,
-    "lateral_shift_mm": 3.0
+    "anterior_tilt_deg": 3,
+    "lateral_tilt_deg": 0.0,
+    "axial_rot_deg": 0.0,
+    "lateral_shift_mm": 0.0
   },
   "lower_limbs": {
     "left": {
-      "leg_length_diff_mm": 3.0,
-      "hip_flex_deg": 4.0,
-      "hip_add_deg": 1.5,
-      "hip_rot_deg": 4.5,
-      "knee_varus_deg": 2.2,
-      "knee_flex_deg": -1.0,
-      "ankle_eversion_deg": 3.0
+      "leg_length_diff_mm": 0.0,
+      "hip_flex_deg": 0.0,
+      "hip_add_deg": 0.0,
+      "hip_rot_deg": 0.0,
+      "knee_varus_deg": 0.0,
+      "knee_flex_deg": 0.0,
+      "ankle_eversion_deg": 0.0
     },
     "right": {
       "leg_length_diff_mm": 0.0,
-      "hip_flex_deg": 3.0,
-      "hip_add_deg": -1.4,
-      "hip_rot_deg": 6.0,
-      "knee_varus_deg": 2.0,
-      "knee_flex_deg": -0.8,
-      "ankle_eversion_deg": 4.0
+      "hip_flex_deg": 0.0,
+      "hip_add_deg": 0.0,
+      "hip_rot_deg": 0.0,
+      "knee_varus_deg": 0.0,
+      "knee_flex_deg": 0.0,
+      "ankle_eversion_deg": 0.0
     }
   }
 }

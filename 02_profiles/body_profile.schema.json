@@ -3,53 +3,846 @@
   "title": "WholeBodyDigitalTwinProfile",
   "description": "全身从足底到颅颌面与人脸的统一生物力学及形态参数档案（单位：deg / mm / cm）",
   "type": "object",
-  "required": ["meta", "anthropometry", "face_and_jaw", "cervical", "thoracic", "lumbar", "shoulders", "pelvis", "lower_limbs"],
+  "required": [
+    "meta",
+    "anthropometry",
+    "face_and_jaw",
+    "cervical",
+    "thoracic",
+    "lumbar",
+    "shoulders",
+    "pelvis",
+    "lower_limbs"
+  ],
   "properties": {
     "meta": {
       "type": "object",
       "properties": {
-        "profile_id": { "type": "string" },
-        "version": { "type": "string" },
-        "updated_at": { "type": "string" },
-        "source_imaging": { "type": "array", "items": { "type": "string" } },
-        "clinical_notes": { "type": "string" }
-      }
+        "profile_id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "source_imaging": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clinical_notes": {
+          "type": "string"
+        },
+        "display_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "display_name",
+        "profile_id"
+      ]
     },
     "anthropometry": {
       "type": "object",
       "properties": {
-        "height_cm": { "type": "number", "minimum": 130, "maximum": 220 },
-        "weight_kg": { "type": "number", "minimum": 35, "maximum": 160 },
-        "shoulder_width_cm": { "type": "number", "minimum": 30, "maximum": 60 },
-        "pelvis_width_cm": { "type": "number", "minimum": 20, "maximum": 45 }
-      }
+        "height_cm": {
+          "type": "number",
+          "minimum": 130,
+          "maximum": 220
+        },
+        "weight_kg": {
+          "type": "number",
+          "minimum": 35,
+          "maximum": 160
+        },
+        "shoulder_width_cm": {
+          "type": "number",
+          "minimum": 30,
+          "maximum": 60
+        },
+        "pelvis_width_cm": {
+          "type": "number",
+          "minimum": 20,
+          "maximum": 45
+        }
+      },
+      "required": [
+        "height_cm",
+        "weight_kg",
+        "shoulder_width_cm",
+        "pelvis_width_cm"
+      ]
     },
     "face_and_jaw": {
       "type": "object",
+      "required": [
+        "cranial_roll_deg",
+        "cranial_yaw_deg",
+        "cranial_pitch_deg",
+        "head_forward_shift_mm",
+        "mandible_shift_x_mm",
+        "mandible_shift_z_mm",
+        "mandible_roll_deg",
+        "mandible_yaw_deg",
+        "jaw_open_deg",
+        "masseter_volume_left",
+        "masseter_volume_right",
+        "cheek_asymmetry_mm",
+        "eye_roll_deg",
+        "mouth_roll_deg",
+        "nose_deviation_deg"
+      ],
       "properties": {
-        "cranial_roll_deg": { "type": "number", "minimum": -20, "maximum": 20 },
-        "cranial_yaw_deg": { "type": "number", "minimum": -25, "maximum": 25 },
-        "cranial_pitch_deg": { "type": "number", "minimum": -25, "maximum": 25 },
-        "mandible_shift_x_mm": { "type": "number", "minimum": -15, "maximum": 15 },
-        "mandible_shift_z_mm": { "type": "number", "minimum": -15, "maximum": 15 },
-        "mandible_roll_deg": { "type": "number", "minimum": -15, "maximum": 15 },
-        "mandible_yaw_deg": { "type": "number", "minimum": -15, "maximum": 15 },
-        "jaw_open_deg": { "type": "number", "minimum": 0, "maximum": 40 },
-        "masseter_volume_left": { "type": "number", "minimum": 0.6, "maximum": 1.6 },
-        "masseter_volume_right": { "type": "number", "minimum": 0.6, "maximum": 1.6 },
-        "cheek_asymmetry_mm": { "type": "number", "minimum": -10, "maximum": 10 },
-        "eye_roll_deg": { "type": "number", "minimum": -10, "maximum": 10 },
-        "mouth_roll_deg": { "type": "number", "minimum": -12, "maximum": 12 },
-        "nose_deviation_deg": { "type": "number", "minimum": -12, "maximum": 12 }
+        "cranial_roll_deg": {
+          "type": "number",
+          "minimum": -20,
+          "maximum": 20
+        },
+        "cranial_yaw_deg": {
+          "type": "number",
+          "minimum": -25,
+          "maximum": 25
+        },
+        "cranial_pitch_deg": {
+          "type": "number",
+          "minimum": -25,
+          "maximum": 25
+        },
+        "head_forward_shift_mm": {
+          "type": "number"
+        },
+        "mandible_shift_x_mm": {
+          "type": "number",
+          "minimum": -15,
+          "maximum": 15
+        },
+        "mandible_shift_z_mm": {
+          "type": "number",
+          "minimum": -15,
+          "maximum": 15
+        },
+        "mandible_roll_deg": {
+          "type": "number",
+          "minimum": -15,
+          "maximum": 15
+        },
+        "mandible_yaw_deg": {
+          "type": "number",
+          "minimum": -15,
+          "maximum": 15
+        },
+        "jaw_open_deg": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 40
+        },
+        "masseter_volume_left": {
+          "type": "number",
+          "minimum": 0.6,
+          "maximum": 1.6
+        },
+        "masseter_volume_right": {
+          "type": "number",
+          "minimum": 0.6,
+          "maximum": 1.6
+        },
+        "cheek_asymmetry_mm": {
+          "type": "number",
+          "minimum": -10,
+          "maximum": 10
+        },
+        "eye_roll_deg": {
+          "type": "number",
+          "minimum": -10,
+          "maximum": 10
+        },
+        "mouth_roll_deg": {
+          "type": "number",
+          "minimum": -12,
+          "maximum": 12
+        },
+        "nose_deviation_deg": {
+          "type": "number",
+          "minimum": -12,
+          "maximum": 12
+        }
       }
     },
     "pelvis": {
       "type": "object",
+      "required": [
+        "anterior_tilt_deg",
+        "lateral_tilt_deg",
+        "axial_rot_deg",
+        "lateral_shift_mm"
+      ],
       "properties": {
-        "anterior_tilt_deg": { "type": "number", "minimum": -25, "maximum": 35 },
-        "lateral_tilt_deg": { "type": "number", "minimum": -15, "maximum": 15 },
-        "axial_rot_deg": { "type": "number", "minimum": -25, "maximum": 25 },
-        "lateral_shift_mm": { "type": "number", "minimum": -40, "maximum": 40 }
+        "anterior_tilt_deg": {
+          "type": "number",
+          "minimum": -25,
+          "maximum": 35
+        },
+        "lateral_tilt_deg": {
+          "type": "number",
+          "minimum": -15,
+          "maximum": 15
+        },
+        "axial_rot_deg": {
+          "type": "number",
+          "minimum": -25,
+          "maximum": 25
+        },
+        "lateral_shift_mm": {
+          "type": "number",
+          "minimum": -40,
+          "maximum": 40
+        }
+      }
+    },
+    "cervical": {
+      "type": "object",
+      "required": [
+        "C1",
+        "C2",
+        "C3",
+        "C4",
+        "C5",
+        "C6",
+        "C7"
+      ],
+      "properties": {
+        "C1": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "C2": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "C3": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "C4": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "C5": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "C6": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "C7": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    },
+    "thoracic": {
+      "type": "object",
+      "required": [
+        "T1",
+        "T2",
+        "T3",
+        "T4",
+        "T5",
+        "T6",
+        "T7",
+        "T8",
+        "T9",
+        "T10",
+        "T11",
+        "T12"
+      ],
+      "properties": {
+        "T1": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "T2": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "T3": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "T4": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "T5": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "T6": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "T7": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "T8": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "T9": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "T10": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "T11": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "T12": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    },
+    "lumbar": {
+      "type": "object",
+      "required": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5"
+      ],
+      "properties": {
+        "L1": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "L2": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "L3": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "L4": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "L5": {
+          "type": "object",
+          "required": [
+            "lateral_bend_deg",
+            "flexion_deg",
+            "axial_rot_deg"
+          ],
+          "properties": {
+            "lateral_bend_deg": {
+              "type": "number"
+            },
+            "flexion_deg": {
+              "type": "number"
+            },
+            "axial_rot_deg": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    },
+    "shoulders": {
+      "type": "object",
+      "required": [
+        "left",
+        "right"
+      ],
+      "properties": {
+        "left": {
+          "type": "object",
+          "required": [
+            "elevation_mm",
+            "protraction_mm",
+            "internal_rot_deg",
+            "winging_deg",
+            "abduction_deg"
+          ],
+          "properties": {
+            "elevation_mm": {
+              "type": "number"
+            },
+            "protraction_mm": {
+              "type": "number"
+            },
+            "internal_rot_deg": {
+              "type": "number"
+            },
+            "winging_deg": {
+              "type": "number"
+            },
+            "abduction_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "right": {
+          "type": "object",
+          "required": [
+            "elevation_mm",
+            "protraction_mm",
+            "internal_rot_deg",
+            "winging_deg",
+            "abduction_deg"
+          ],
+          "properties": {
+            "elevation_mm": {
+              "type": "number"
+            },
+            "protraction_mm": {
+              "type": "number"
+            },
+            "internal_rot_deg": {
+              "type": "number"
+            },
+            "winging_deg": {
+              "type": "number"
+            },
+            "abduction_deg": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    },
+    "lower_limbs": {
+      "type": "object",
+      "required": [
+        "left",
+        "right"
+      ],
+      "properties": {
+        "left": {
+          "type": "object",
+          "required": [
+            "leg_length_diff_mm",
+            "hip_flex_deg",
+            "hip_add_deg",
+            "hip_rot_deg",
+            "knee_varus_deg",
+            "knee_flex_deg",
+            "ankle_eversion_deg"
+          ],
+          "properties": {
+            "leg_length_diff_mm": {
+              "type": "number"
+            },
+            "hip_flex_deg": {
+              "type": "number"
+            },
+            "hip_add_deg": {
+              "type": "number"
+            },
+            "hip_rot_deg": {
+              "type": "number"
+            },
+            "knee_varus_deg": {
+              "type": "number"
+            },
+            "knee_flex_deg": {
+              "type": "number"
+            },
+            "ankle_eversion_deg": {
+              "type": "number"
+            }
+          }
+        },
+        "right": {
+          "type": "object",
+          "required": [
+            "leg_length_diff_mm",
+            "hip_flex_deg",
+            "hip_add_deg",
+            "hip_rot_deg",
+            "knee_varus_deg",
+            "knee_flex_deg",
+            "ankle_eversion_deg"
+          ],
+          "properties": {
+            "leg_length_diff_mm": {
+              "type": "number"
+            },
+            "hip_flex_deg": {
+              "type": "number"
+            },
+            "hip_add_deg": {
+              "type": "number"
+            },
+            "hip_rot_deg": {
+              "type": "number"
+            },
+            "knee_varus_deg": {
+              "type": "number"
+            },
+            "knee_flex_deg": {
+              "type": "number"
+            },
+            "ankle_eversion_deg": {
+              "type": "number"
+            }
+          }
+        }
       }
     }
   }

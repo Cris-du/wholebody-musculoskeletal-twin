@@ -1,40 +1,34 @@
 # -*- coding: utf-8 -*-
 """
-全身肌肉骨骼数字孪生编译与全量 669 肌束生物力学计算引擎 (V2 - 100% Z-Anatomy 全复刻 + 男女双模型)
-功能：
-1. 读取 02_profiles/my_body.json 与 poses/*.json，执行从足底 -> 下肢 -> 骨盆 -> L5..L1 -> T12..T1 -> 肩臂 -> C7..C1 -> 颅骨/下颌的 3D 链式正运动学；
-2. 读取 Z-Anatomy 全量解剖目录（277+ 骨骼/软骨 + 669 块独立骨骼肌），针对男性(Male)与女性(Female)两套解剖模型分别计算全部 669 块肌肉的：
-   - 标准中立长度 L0 vs 当前姿态长度 L1
-   - 相对缩短/拉长率 ΔL%（负=缩短紧绷红，正=被拉长蓝）
-   - 重力与不对称静力代偿紧张度（0~100，识别“长而紧”加班肌）
-3. 导出各骨骼节段相对中立位的刚体变换增量（供 Three.js 实时驱动 277+ 骨骼与 669 真实立体肌肉无缝 3D 形变）；
-4. 同步双写 04_viewer/public/data/ 与 04_viewer/dist/data/，生成 全量肌肉分析报告。
+全身肌肉骨骼数字孪生编译与生物力学计算引擎（男女双模型）
 """
 
 import json
 import math
 import sys
+import argparse
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List
 
 import numpy as np
 
-ENGINE_DIR = Path(__file__).resolve().parent.parent / "03_engine"
+ENGINE_DIR = Path(__file__).resolve().parent
 if str(ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(ENGINE_DIR))
-from anatomy_attachments import classify_anatomy_layer, fix_muscle_attachments, sanitize_muscle_segments
+from anatomy_attachments import prepare_catalog
+from anatomy_zh_dict import bone_name_zh
 
-ROOT = Path(__file__).resolve().parent.parent
-PROFILE_PATH = ROOT / "02_profiles" / "my_body.json"
-if not PROFILE_PATH.is_file():
-    PROFILE_PATH = PROFILE_PATH.with_name("my_body.example.json")
+ROOT = ENGINE_DIR.parent
+PROFILE_PATH = ROOT / "02_profiles" / "my_body.example.json"
 POSES_DIR = ROOT / "02_profiles" / "poses"
 CATALOG_PATH = ROOT / "_runtime" / "assets" / "z_anatomy" / "zanatomy_catalog.json"
 VIEWER_DATA_DIR = ROOT / "04_viewer" / "public" / "data"
 VIEWER_DIST_DATA_DIR = ROOT / "04_viewer" / "dist" / "data"
 OUTPUT_REPORT_DIR = ROOT / "05_outputs" / "reports"
-SIMTK_DIR = ROOT / "_runtime" / "assets" / "simtk"
+ASSETS_DIR = Path(os.environ.get("TWIN_ASSETS", ROOT / "_runtime" / "assets")).resolve()
+SIMTK_DIR = ASSETS_DIR / "simtk"
 
 
 # ============================================================
@@ -184,6 +178,9 @@ def apply_pose_deltas(base_profile: dict, neutral_profile: dict, pose_spec: dict
     return out
 
 
+FEMALE_Q_EXTRA_DEG = 2.2
+
+
 def solve_skeleton(profile: dict, gender: str = "male") -> Dict[str, dict]:
     """按档案真实身高（默认男性使用 profile.height_cm，女性按比例换算）求解全身 40+ 刚体骨骼节段位姿"""
     is_fem = (gender == "female")
@@ -264,35 +261,44 @@ def solve_skeleton(profile: dict, gender: str = "male") -> Dict[str, dict]:
         bones[f"clavicle_{side}"] = {"pos": clav_mid, "R": clav_R, "start": clav_origin, "end": acromion}
 
         scap_pos = t4["pos"] + t4["R"] @ np.array([sign * (half_sh * 0.62), 0.032 * s + elev, -0.058 * s + prot * 0.5])
-        scap_R = t4["R"] @ euler_anat(wing * 0.6, clav_tilt_z * 0.6, sign * (wing + prot * 120.0))
+        scap_R = t4["R"] @ euler_anat(wing * 0.6, clav_tilt_z * 0.6, -sign * (wing + prot * 120.0))
         bones[f"scapula_{side}"] = {"pos": scap_pos, "R": scap_R}
 
         sh_joint = acromion + t1["R"] @ np.array([sign * 0.016 * s, -0.032 * s, 0.0])
         # 肱骨沿 -Y 向下，外展(abduction>0) 需向 +X(左)/-X(右) 偏开，故为 +sign * abd
-        hum_R = t1["R"] @ euler_anat(prot * 180.0, sign * abd, -sign * irot)
+        hum_R = t1["R"] @ euler_anat(-prot * 180.0, sign * abd, -sign * irot)
         elbow = sh_joint + hum_R @ np.array([0.0, -0.305 * s, 0.0])
         bones[f"humerus_{side}"] = {"pos": 0.5 * (sh_joint + elbow), "R": hum_R, "start": sh_joint, "end": elbow}
 
-        fa_R = hum_R @ rot_x(-8.0)
+        fa_R = hum_R @ rot_x(-sh.get("elbow_flex_deg", 8.0))
         wrist = elbow + fa_R @ np.array([0.0, -0.255 * s, 0.0])
         bones[f"forearm_{side}"] = {"pos": 0.5 * (elbow + wrist), "R": fa_R, "start": elbow, "end": wrist}
 
+        # Static stance has no independent radioulnar rotation.
+        bones[f"ulna_{side}"] = dict(bones[f"forearm_{side}"])
         hand_end = wrist + fa_R @ np.array([0.0, -0.155 * s, 0.0])
         bones[f"hand_{side}"] = {"pos": 0.5 * (wrist + hand_end), "R": fa_R, "start": wrist, "end": hand_end}
 
     hip_x = pelvis_w * (0.39 if is_fem else 0.375)
-    q_extra = 2.2 if is_fem else 0.0
+    q_extra = FEMALE_Q_EXTRA_DEG if is_fem else 0.0
     for side, sign in (("left", 1.0), ("right", -1.0)):
         ll = profile["lower_limbs"][side]
         hip_joint = pelvis_pos + pelvis_R @ np.array([sign * hip_x, -0.052 * s, 0.008 * s])
         fem_len = (0.435 * s) + (ll["leg_length_diff_mm"] / 1000.0) * 0.55
         tib_len = (0.405 * s) + (ll["leg_length_diff_mm"] / 1000.0) * 0.45
 
-        fem_R = euler_anat(ll["hip_flex_deg"], sign * (ll["hip_add_deg"] + q_extra - ll["knee_varus_deg"] * 0.45), -sign * ll["hip_rot_deg"])
+        # The local long axis points down. Positive flexion advances the
+        # knee, adduction moves it medially, varus moves it laterally.
+        varus = ll["knee_varus_deg"]
+        fem_coronal = sign * (-ll["hip_add_deg"] + .45 * varus - q_extra)
+        fem_R = pelvis_R @ euler_anat(-ll["hip_flex_deg"], fem_coronal, -sign * ll["hip_rot_deg"])
         knee = hip_joint + fem_R @ np.array([0.0, -fem_len, 0.0])
         bones[f"femur_{side}"] = {"pos": 0.5 * (hip_joint + knee), "R": fem_R, "start": hip_joint, "end": knee}
 
-        tib_R = fem_R @ euler_anat(-ll["knee_flex_deg"], sign * (ll["knee_varus_deg"] * 0.9 - q_extra * 0.8), 0.0)
+        # Varus is a relative knee rotation. Q specifies the *resulting*
+        # shin tilt. Cancel the inherited -Q before applying +0.8 Q.
+        tib_coronal = sign * (-.9 * varus + q_extra + .8 * q_extra)
+        tib_R = fem_R @ euler_anat(ll["knee_flex_deg"], tib_coronal, 0.0)
         ankle = knee + tib_R @ np.array([0.0, -tib_len, 0.0])
         bones[f"tibia_{side}"] = {"pos": 0.5 * (knee + ankle), "R": tib_R, "start": knee, "end": ankle}
 
@@ -302,6 +308,17 @@ def solve_skeleton(profile: dict, gender: str = "male") -> Dict[str, dict]:
         bones[f"foot_{side}"] = {"pos": 0.5 * (heel + toe), "R": foot_R, "start": heel, "end": toe, "ankle": ankle}
 
     return bones
+
+
+# GLB coordinates in metres, ipsilateral positive lateral distance.
+REST_JOINTS = {
+    "male": dict(hip=[.078,.881,-.030], knee=[.088,.444,-.047], ankle=[.075,.068,-.049],
+                 shoulder=[.180,1.415,-.043], elbow=[.228,1.128,-.044],
+                 wrist=[.260,.880,0.], grip=[.278,.798,.044]),
+    "female": dict(hip=[.060,.827,-.029], knee=[.068,.413,-.044], ankle=[.067,.064,-.046],
+                   shoulder=[.146,1.325,-.038], elbow=[.190,1.055,-.036],
+                   wrist=[.282,.825,-.003], grip=[.296,.747,.037]),
+}
 
 
 def compute_bone_deltas(bones_neutral: Dict[str, dict], bones_target: Dict[str, dict]) -> Dict[str, dict]:
@@ -322,66 +339,138 @@ def compute_bone_deltas(bones_neutral: Dict[str, dict], bones_target: Dict[str, 
     return out
 
 
+def mesh_joints(catalog, gender):
+    """Read paired TMJ centres and vertebral landmarks from the neutral GLB catalogue."""
+    centers = {b["raw_name"]: np.array(b["center_" + gender]) for b in catalog["bones"].values()}
+    discs = [v for name, v in centers.items() if name.startswith("Articular disc of temporomandibular joint.")]
+    if len(discs) != 2:
+        raise ValueError("Expected both TMJ discs")
+    points = {"tmj": np.mean(discs, axis=0), "sacrum": centers["Sacrum"],
+              "C1": centers["Atlas (C1)"], "C2": centers["Axis (C2)"]}
+    for name, v in centers.items():
+        if name.startswith("Vertebra "):
+            points[name.split()[-1]] = v
+    return points
+
+
+def jaw_transform(head, landmarks, fj):
+    """Hinge at the paired disc midpoint. Shifts follow the skull axes."""
+    pivot = landmarks["tmj"]
+    shift = np.array([fj["mandible_shift_x_mm"], 0., fj["mandible_shift_z_mm"]]) * .001
+    R = head["dR"]
+    pos = head["p1"] + R @ (pivot - head["p0"] + shift)
+    jaw = R @ euler_anat(fj["jaw_open_deg"], fj["mandible_roll_deg"], fj["mandible_yaw_deg"])
+    return pivot, pos, jaw
+
+
+def retarget_static(deltas, profile, gender, landmarks):
+    """Transfer joint rotations to mesh pivots. A profile in metres and the two
+    neutral GLBs have different heights. Do not rotate a mesh about a profile
+    centre that is tens of millimetres away from the corresponding joint.
+    """
+    rest = REST_JOINTS[gender]
+    def put(k, p0, p1, R):
+        deltas[k] = dict(p0=p0.tolist(), p1=p1.tolist(), dR=R, dq=mat_to_quat(R))
+
+    def child(k, parent, pivot, extra=0.):
+        d = deltas[parent]
+        end = d["p1"] + d["dR"] @ (pivot - d["p0"]) + extra
+        put(k, pivot, end, deltas[k]["dR"])
+
+    pelvis = np.array([0., *rest["hip"][1:]])
+    shift = np.array([profile["pelvis"]["lateral_shift_mm"] * .001, 0., 0.])
+    put("pelvis", pelvis, pelvis + shift, deltas["pelvis"]["dR"])
+    child("sacrum", "pelvis", landmarks["sacrum"])
+    parent = "sacrum"
+    fj = profile["face_and_jaw"]
+    for prefix, count in (("L", 5), ("T", 12), ("C", 7)):
+        for i in range(count, 0, -1):
+            key = prefix + str(i)
+            forward = deltas[key]["dR"][:, 2] * fj["head_forward_shift_mm"] / 7000. if prefix == "C" else 0.
+            child(key, parent, landmarks[key], forward)
+            parent = key
+    child("sternum", "T5", landmarks["T5"])
+    child("skull", "C1", landmarks["C1"])
+    put("mandible", *jaw_transform(deltas["skull"], landmarks, fj))
+    for side, sign in (("left", 1.), ("right", -1.)):
+        suffix = "_" + side
+        def joint(name):
+            return np.array(rest[name]) * [sign, 1., 1.]
+        sh = profile["shoulders"][side]
+        offset = deltas["T1"]["dR"] @ np.array([0., sh["elevation_mm"], sh["protraction_mm"]]) * .001
+        # The acromion is the shared pivot of the shoulder girdle and humerus.
+        for seg in ("clavicle", "scapula", "humerus"):
+            child(seg + suffix, "T1", joint("shoulder"), offset)
+        for seg in ("forearm", "ulna"):
+            child(seg + suffix, "humerus" + suffix, joint("elbow"))
+        child("hand" + suffix, "forearm" + suffix, joint("wrist"))
+        child("femur" + suffix, "pelvis", joint("hip"))
+        diff = profile["lower_limbs"][side]["leg_length_diff_mm"] / 1000.
+        for seg, parent, start, end, fraction in (("tibia", "femur", "hip", "knee", .55),
+                                                  ("foot", "tibia", "knee", "ankle", .45)):
+            axis = deltas[parent + suffix]["dR"] @ (joint(end) - joint(start))
+            child(seg + suffix, parent + suffix, joint(end), axis / np.linalg.norm(axis) * diff * fraction)
+    return deltas
+
+
+def rigid_lengths(m, deltas, gender):
+    """Neutral and transformed anchor distances in metres, without gain or clipping."""
+    a = m["anchors_" + gender]
+    start, end = np.array(a["start"]), np.array(a["end"])
+    ds, de = deltas[m["seg_start"]], deltas[m["seg_end"]]
+    l0 = float(np.linalg.norm(end - start))
+    if l0 <= 0.:
+        raise ValueError("Coincident anchors: " + m["name_en"])
+    u = ds["p1"] + ds["dR"] @ (start - ds["p0"])
+    v = de["p1"] + de["dR"] @ (end - de["p0"])
+    l1 = float(np.linalg.norm(v - u))
+    if ds is de:
+        if not math.isclose(l1, l0, rel_tol=1e-11, abs_tol=1e-12):
+            raise ArithmeticError("Non-rigid segment: " + m["name_en"])
+        l1 = l0
+    return l0, l1
+
+
+def static_opensim_row(p, neutral_profile):
+    """OpenSim uses X forward, Y up and Z right. Protraction is in mm."""
+    pel = p["pelvis"]
+    row = dict(pelvis_tilt=-pel["anterior_tilt_deg"], pelvis_list=pel["lateral_tilt_deg"],
+               pelvis_rotation=pel["axial_rot_deg"], pelvis_tz=-pel["lateral_shift_mm"] * .001)
+    for coord, field, sign in (("lumbar_extension", "flexion_deg", -1),
+                               ("lumbar_bending", "lateral_bend_deg", 1),
+                               ("lumbar_rotation", "axial_rot_deg", 1)):
+        row[coord] = sign * sum(v[field] - neutral_profile[g][key][field]
+                                for g in ("lumbar", "thoracic") for key, v in p[g].items())
+    for side in ("left", "right"):
+        leg = p["lower_limbs"][side]
+        sh = p["shoulders"][side]
+        values = dict(hip_flexion=leg["hip_flex_deg"], hip_adduction=leg["hip_add_deg"],
+                      hip_rotation=leg["hip_rot_deg"], knee_angle=leg["knee_flex_deg"],
+                      subtalar_angle=-leg["ankle_eversion_deg"], arm_add=-sh.get("abduction_deg", 4),
+                      arm_rot=sh["internal_rot_deg"], arm_flex=sh["protraction_mm"] * .18,
+                      elbow_flex=sh.get("elbow_flex_deg", 8.))
+        row.update({k + "_" + side[0]: v for k, v in values.items()})
+    return row
+
+
 def eval_all_zanatomy_muscles(catalog: dict, deltas: Dict[str, dict], profile: dict, gender: str, bones_neutral: Dict[str, dict]) -> Dict[str, dict]:
     """
-    对 Z-Anatomy 全部 669 块独立真实肌肉计算精确 3D 缩短/拉长率 ΔL% 与重力代偿紧张度！
+    计算两端刚体锚点距离变化。历史紧张度是独立的显示指标，不参与 ΔL% 或 OpenSim 优化。
     """
-    anchor_key = "anchors_female" if gender == "female" else "anchors_male"
     fj = profile["face_and_jaw"]
     pel = profile["pelvis"]
     head_fwd = float(fj.get("head_forward_shift_mm", 0.0))
 
     results = {}
     for mid, m in catalog["muscles"].items():
-        anc = m[anchor_key]
-        p0_s = np.array(anc["start"], dtype=float)
-        p0_e = np.array(anc["end"], dtype=float)
-        l0 = float(np.linalg.norm(p0_e - p0_s))
-        if l0 < 1e-4:
-            l0 = 0.01
-
-        seg_s, seg_m, seg_e = sanitize_muscle_segments(
-            m["name_en"], m["side"], m["seg_start"], m["seg_mid"], m["seg_end"], p0_s, p0_e, bones_neutral
-        )
-        ds = deltas.get(seg_s, deltas["pelvis"])
-        de = deltas.get(seg_e, deltas["pelvis"])
-
-        # 用两端的真实骨骼增量刚体变换分别计算变形后的起止点
-        p1_s = np.array(ds["p1"]) + ds["dR"] @ (p0_s - np.array(ds["p0"]))
-        p1_e = np.array(de["p1"]) + de["dR"] @ (p0_e - np.array(de["p0"]))
-        l1 = float(np.linalg.norm(p1_e - p1_s))
-
+        l0, l1 = rigid_lengths(m, deltas, gender)
+        if m["layer"] == "fascia":
+            # Preserve the geometric distances for registration checks only.
+            results[mid] = [0.0, 0.0, round(l1 * 1000.0, 1), round(l0 * 1000.0, 1),
+                            "accessory", "非收缩附属结构"]
+            continue
         delta_pct = (l1 - l0) / l0 * 100.0
         low_en = m["name_en"].lower()
-
-        # 识别非主动收缩的滑囊/腱鞘/支持带等附属解剖结构：3D模型保留100%完整，但压平虚假伸缩值避免霸占肌肉榜
-        is_accessory = any(k in low_en for k in ("bursa", "retinaculum", "tendon sheath", "fibrous sheath", "aponeurosis", "fascia", "septum", "ligament", "tarsus", "tendinous ring"))
-        if is_accessory:
-            delta_pct *= 0.12
-
-        # 对极短小微细肌（l0 < 30mm）做数值阻尼，防止跨两节段坐标差造成虚假 ±18% 爆表
-        if l0 < 0.030:
-            delta_pct *= (l0 / 0.030) * 0.55
-
-        # 若为单节段内微细面部表情肌（起止在同一颅骨节点），按对应脸歪对称参数直接建模真实牵张/短缩
-        if seg_s == seg_e and m["region"] == "face_jaw":
-            sgn = 1.0 if m["side"] == "left" else (-1.0 if m["side"] == "right" else 0.0)
-            if any(k in low_en for k in ("frontalis", "corrugator", "orbicularis oculi", "supercilii", "procerus")):
-                delta_pct = -sgn * fj["eye_roll_deg"] * 1.4
-            elif any(k in low_en for k in ("orbicularis oris", "levator labii", "depressor labii", "mentalis", "anguli", "zygomatic", "risorius", "buccinator")):
-                delta_pct = -sgn * fj["mouth_roll_deg"] * 1.6 + sgn * fj["mandible_shift_x_mm"] * 0.65
-            elif any(k in low_en for k in ("nasalis", "septi")):
-                delta_pct = -sgn * fj["nose_deviation_deg"] * 1.3
-            elif any(k in low_en for k in ("auricularis", "temporoparietalis")):
-                delta_pct = -sgn * fj["cranial_roll_deg"] * 1.2
-
-        # 咬肌/颞肌/翼外肌叠加临床脸歪与偏侧咀嚼权重（真实体现大小脸紧绷侧）
-        if "masseter" in low_en or "temporalis" in low_en:
-            vol = fj["masseter_volume_left"] if m["side"] == "left" else fj["masseter_volume_right"]
-            delta_pct -= (vol - 1.0) * (24.0 if "masseter" in low_en else 12.0)
-
-        # 限制合理生理变化区间
-        delta_pct = max(-14.5, min(14.5, delta_pct))
 
         # 重力与代偿静力紧张度（0~100）
         tension = 50.0 + (-delta_pct * 4.2)
@@ -426,16 +515,26 @@ def build_auto_desc(m: dict) -> str:
         "face_jaw": "面部/颅颌面", "neck": "颈部", "shoulder_arm": "肩带与上肢",
         "spine_core": "脊柱与胸腹核心", "pelvis_hip": "骨盆与髋部", "legs_feet": "下肢与足踝"
     }.get(m["region"], "全身")
-    lay_zh = {"superficial": "表层", "mid": "中层", "deep": "深层"}.get(m["layer"], "中层")
-    return f"TA2 标准解剖分件（{m['name_en']}），位于{reg_zh}{lay_zh}，跨越骨骼节段 {m['seg_start']} ↔ {m['seg_end']}，随全身力线与关节位姿实时伸缩。"
+    if m["layer"] == "fascia":
+        return f"{reg_zh}附属结构。随关联骨段运动，未估算激活度或肌力。"
+    if m["seg_start"] == m["seg_end"]:
+        return f"{reg_zh} · 两端在模型内同属 {m['seg_start']}。"
+    name = m["name_en"].lower()
+    proxy = ""
+    if any(k in name for k in ("bucinator", "buccinator", "mentalis", "depressor anguli",
+                               "depressor labii", "risorius", "platysma")):
+        proxy = "软组织端以相邻骨段代理，未模拟表情或皮肤张力。"
+    elif any(k in name for k in ("digastric", "hyoid", "glossus", "arytenoid",
+                                 "cricothyroid", "pharynge", "sternothyroid")):
+        proxy = "舌骨或咽喉组织随邻近骨段运动，未求解独立吞咽或发声。"
+    return f"{reg_zh} · 模型锚点 {m['seg_start']} ↔ {m['seg_end']}。{proxy}"
 
 
 def generate_markdown_report(catalog: dict, male_metrics: dict, profile: dict, opensim_status: dict) -> str:
     OUTPUT_REPORT_DIR.mkdir(parents=True, exist_ok=True)
     rows = []
     for mid, m in catalog["muscles"].items():
-        low_en = m["name_en"].lower()
-        if any(k in low_en for k in ("bursa", "retinaculum", "tendon sheath", "fibrous sheath", "tendinous ring", "tarsus")):
+        if m["layer"] == "fascia":
             continue
         arr = male_metrics[mid]
         rows.append({"id": mid, **m, "delta_pct": arr[0], "tension_index": arr[1], "status_zh": arr[5]})
@@ -447,13 +546,13 @@ def generate_markdown_report(catalog: dict, male_metrics: dict, profile: dict, o
     layer_zh = {"superficial": "表层", "mid": "中层", "deep": "深层", "fascia": "筋膜/附属"}
 
     lines = [
-        f"# 全身 100% 完整肌肉（共 {len(rows)} 块 TA2 独立骨骼肌）失衡分析报告",
+        f"# 骨骼肌几何指标（共 {len(rows)} 块 TA2 独立骨骼肌）演示报告",
         "",
         f"- **档案版本**：`{profile['meta']['profile_id']}`（生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}）",
         f"- **解剖网格来源**：Z-Anatomy / BodyParts3D（CC BY-SA 4.0），含 **男性 + 女性双套完整模型**",
         f"- **底层求解环境**：`{opensim_status['engine_label']}`",
         "",
-        "## 一、最明显缩短/紧张肌群 Top 20（优先放松与拉伸）",
+        "## 一、最明显缩短/紧张肌群 Top 20",
         "| 排名 | 肌肉（中文） | 英文解剖名 | 区域 | 层级 | ΔL% | 紧张度 | 状态 |",
         "| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :--- |",
     ]
@@ -462,7 +561,7 @@ def generate_markdown_report(catalog: dict, male_metrics: dict, profile: dict, o
 
     lines += [
         "",
-        "## 二、最明显被拉长肌群 Top 20（警惕代偿或评估强化）",
+        "## 二、最明显被拉长肌群 Top 20",
         "| 排名 | 肌肉（中文） | 英文解剖名 | 区域 | 层级 | ΔL% | 紧张度 | 状态 |",
         "| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :--- |",
     ]
@@ -482,68 +581,54 @@ def detect_opensim_status() -> dict:
         opensim_ver = getattr(osim, "__version__", "4.x")
     except Exception:
         pass
-    simtk_osim = list(SIMTK_DIR.rglob("*.osim")) if SIMTK_DIR.exists() else []
-    label = f"OpenSim {opensim_ver} 就绪 + Z-Anatomy 100% 全量 669 肌束男女双模型求解器" if opensim_installed else "Z-Anatomy 100% 全量 669 肌束男女双模型求解器"
-    return {"opensim_installed": opensim_installed, "opensim_version": opensim_ver, "simtk_ready": len(simtk_osim) > 0, "engine_label": label}
+    models = ("RajagopalLaiUhlrich2023.osim", "MoBL_ARMS_millard.osim")
+    ready = opensim_ver == "4.5.2" and all((SIMTK_DIR / m).is_file() for m in models)
+    label = ("OpenSim 4.5.2 + " if ready else "几何估算 · ") + "Z-Anatomy 男女双模型"
+    return {"opensim_installed": opensim_installed, "opensim_version": opensim_ver, "simtk_ready": ready, "engine_label": label}
 
 
 def main():
-    if not PROFILE_PATH.exists() or not CATALOG_PATH.exists():
-        print(f"[ERROR] 缺少个人档案或 Z-Anatomy 目录: {PROFILE_PATH} / {CATALOG_PATH}", file=sys.stderr)
-        sys.exit(1)
-
-    my_profile = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
+    parser = argparse.ArgumentParser(description="从示例或显式指定的 JSON 构建静态体态")
+    parser.add_argument("--profile", type=Path, default=PROFILE_PATH)
+    parser.add_argument("--output-dir", type=Path, help="仅写入指定的数据目录")
+    parser.add_argument("--data-only", action="store_true", help="仅生成 public 下的数据")
+    args = parser.parse_args()
+    my_profile = json.loads(args.profile.read_text(encoding="utf-8-sig"))
     neutral_profile = build_neutral_profile(my_profile)
     catalog = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+    prepare_catalog(catalog, solve_skeleton(neutral_profile))
     opensim_status = detect_opensim_status()
 
     # 收集所有要计算的姿态配置
-    pose_profiles = [("neutral", neutral_profile), ("current", my_profile)]
+    pose_profiles = [("neutral", neutral_profile), ("example", my_profile)]
     if POSES_DIR.exists():
         for pfile in sorted(POSES_DIR.glob("pose_*.json")):
             pspec = json.loads(pfile.read_text(encoding="utf-8"))
             pose_profiles.append((pspec["pose_id"], apply_pose_deltas(my_profile, neutral_profile, pspec)))
 
     from opensim_exercise_solver import OpenSimBiomechEngine, match_opensim_key
-    engine = OpenSimBiomechEngine()
+    engine = OpenSimBiomechEngine() if opensim_status["simtk_ready"] else None
     simulated = {}
     for pid,p in pose_profiles:
-        pel=p["pelvis"]
-        row=dict(pelvis_tilt=-pel["anterior_tilt_deg"],pelvis_list=pel["lateral_tilt_deg"],
-                 pelvis_rotation=pel["axial_rot_deg"])
-        for coord,field,sign in [("lumbar_extension","flexion_deg",-1),("lumbar_bending","lateral_bend_deg",1),
-                                 ("lumbar_rotation","axial_rot_deg",1)]:
-            row[coord]=sign*sum(v[field]-neutral_profile[group][key][field] for group in ("lumbar","thoracic")
-                                for key,v in p[group].items())
-        for side in ("left","right"):
-            leg=p["lower_limbs"][side]
-            sh=p["shoulders"][side]
-            values=dict(hip_flexion=leg["hip_flex_deg"],hip_adduction=leg["hip_add_deg"],
-                        hip_rotation=leg["hip_rot_deg"],knee_angle=leg["knee_flex_deg"],
-                        subtalar_angle=-leg["ankle_eversion_deg"],arm_add=-sh.get("abduction_deg",4),
-                        arm_rot=sh["internal_rot_deg"],arm_flex=-sh["protraction_mm"]*.18,elbow_flex=8)
-            row.update({k+"_"+side[0]:v for k,v in values.items()})
-        simulated[pid]=engine.eval_frame_opensim(row)
+        row = static_opensim_row(p, neutral_profile)
+        simulated[pid] = engine.eval_frame_opensim(row) if engine else {}
     genders_out = {}
-    bones_my_male = None
-    male_current_metrics = None
+    male_example_metrics = None
 
-    bones_neutral_male_ref = None
     for gender in ("male", "female"):
         bones_neutral = solve_skeleton(neutral_profile, gender=gender)
-        if gender == "male":
-            bones_neutral_male_ref = bones_neutral
+        landmarks = mesh_joints(catalog, gender)
         states_g = {}
         for pid, prof in pose_profiles:
             b_pose = solve_skeleton(prof, gender=gender)
-            if gender == "male" and pid == "current":
-                bones_my_male = b_pose
-            deltas_raw = compute_bone_deltas(bones_neutral, b_pose)
+            deltas_raw = retarget_static(compute_bone_deltas(bones_neutral, b_pose), prof, gender, landmarks)
             m_metrics = eval_all_zanatomy_muscles(catalog, deltas_raw, prof, gender=gender, bones_neutral=bones_neutral)
-            if gender == "male" and pid == "current":
-                male_current_metrics = m_metrics
+            if gender == "male" and pid == "example":
+                male_example_metrics = m_metrics
 
             for mid,m in catalog["muscles"].items():
+                if m["layer"] == "fascia":
+                    continue
                 key=match_opensim_key(m["name_en"],m["side"])
                 om=simulated[pid].get(key)
                 if om:
@@ -563,20 +648,16 @@ def main():
             }
         genders_out[gender] = {"states": states_g}
 
-    # 构建精简目录（全部 277+ 骨骼 + 669 肌肉）
+    # 构建精简目录（全部骨骼、肌肉与附属结构）
     bones_cat = {
-        bid: {"seg": b["segment"], "cart": b["is_cartilage"], "raw": b["raw_name"]}
+        bid: {"seg": b["segment"], "cart": b["is_cartilage"], "raw": b["raw_name"], "name_zh": bone_name_zh(b["raw_name"])}
         for bid, b in catalog["bones"].items()
     }
     muscles_cat = []
     for mid, m in catalog["muscles"].items():
         am = m["anchors_male"]
         af = m["anchors_female"]
-        seg_s, seg_m, seg_e = sanitize_muscle_segments(
-            m["name_en"], m["side"], m["seg_start"], m["seg_mid"], m["seg_end"],
-            am["start"], am["end"], bones_neutral_male_ref
-        )
-        new_layer = classify_anatomy_layer(m["name_en"])
+        seg_s, seg_m, seg_e = m["seg_start"], m["seg_mid"], m["seg_end"]
         muscles_cat.append({
             "id": mid,
             "name_zh": m["name_zh"],
@@ -584,38 +665,38 @@ def main():
             "group_key": m["group_key"],
             "side": m["side"],
             "region": m["region"],
-            "layer": new_layer,
+            "layer": m["layer"],
             "seg_start": seg_s,
             "seg_mid": seg_m,
             "seg_end": seg_e,
-            "anc_m": [round(float(v), 4) for v in (*am["start"], *am["end"])],
-            "anc_f": [round(float(v), 4) for v in (*af["start"], *af["end"])],
-            "desc": build_auto_desc({**m, "seg_start": seg_s, "seg_end": seg_e}),
+            "anc_m": [float(v) for v in (*am["start"], *am["end"])],
+            "anc_f": [float(v) for v in (*af["start"], *af["end"])],
+            "desc": build_auto_desc(m),
         })
 
     payload = {
         "schema_version": "2.0-zanatomy-dual",
-        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "profile_meta": my_profile["meta"],
         "anthropometry": my_profile["anthropometry"],
         "engine_status": opensim_status,
         "bones_catalog": bones_cat,
         "muscle_catalog": muscles_cat,
+        "rest_joints": REST_JOINTS,
         "genders": genders_out,
+        "profile_params": dict(pose_profiles),
     }
 
-    VIEWER_DATA_DIR.mkdir(parents=True, exist_ok=True)
-    json_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    (VIEWER_DATA_DIR / "twin_data.json").write_text(json_text, encoding="utf-8")
-    if VIEWER_DIST_DATA_DIR.parent.exists():
-        VIEWER_DIST_DATA_DIR.mkdir(parents=True, exist_ok=True)
-        (VIEWER_DIST_DATA_DIR / "twin_data.json").write_text(json_text, encoding="utf-8")
-
-    report_path = generate_markdown_report(catalog, male_current_metrics, my_profile, opensim_status)
-
-    print(f"[OK] V7 全量编译完成！骨骼={len(bones_cat)} 块 | 独立肌肉={len(muscles_cat)} 块 | 双性别(男+女) × {len(pose_profiles)} 套姿态")
-    print(f"[OK] twin_data.json 大小: {len(json_text)/1024/1024:.2f} MB")
-    print(f"[OK] 全量分析报告: {report_path}")
+    out = args.output_dir or VIEWER_DATA_DIR
+    out.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(payload, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
+    (out / "twin_data.json").write_text(text, encoding="utf-8")
+    if not args.output_dir and not args.data_only:
+        if VIEWER_DIST_DATA_DIR.parent.exists():
+            VIEWER_DIST_DATA_DIR.mkdir(parents=True, exist_ok=True)
+            (VIEWER_DIST_DATA_DIR / "twin_data.json").write_text(text, encoding="utf-8")
+        generate_markdown_report(catalog, male_example_metrics, my_profile, opensim_status)
+    print(f"OK · {opensim_status['engine_label']} · {len(bones_cat)} bones / "
+          f"{len(muscles_cat)} entries / {len(pose_profiles)} poses")
 
 
 if __name__ == "__main__":

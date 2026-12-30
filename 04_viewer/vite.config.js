@@ -1,13 +1,5 @@
-import { defineConfig } from 'vite';
-
-export default defineConfig({
-  server: {
-    host: '127.0.0.1',
-    port: 5178,
-    strictPort: true,
-    open: false,
-  },
-  build: {
-    outDir: 'dist',
-  },
-});
+export default {
+  server: {host: 'localhost', port: 5178, strictPort: true},
+  preview: {host: 'localhost', port: 4178, strictPort: true},
+  build: {outDir: 'dist', sourcemap: false}
+}

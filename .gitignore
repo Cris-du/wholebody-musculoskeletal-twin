@@ -1,51 +1,157 @@
-# ==========================================
-# 严格保护个人医学影像与私人数据，严禁上传！
-# ==========================================
-01_raw_imaging/xrays_raw/
-01_raw_imaging/xrays_png/*.png
-01_raw_imaging/xrays_png/*.jpg
-01_raw_imaging/xrays_png/*.gif
-01_raw_imaging/xrays_png/*.dcm
-01_raw_imaging/photos/*
-!01_raw_imaging/photos/.gitkeep
-!01_raw_imaging/xrays_png/.gitkeep
+# 仅放行公开项目的文件。新增文件请逐项核对。
+*
+!*/
 
-# 个人体态参数档案与历史备份（开源仓仅保留 my_body.example.json）
-02_profiles/my_body.json
-02_profiles/history/*
-!02_profiles/history/.gitkeep
+# 项目说明
+!/.gitignore
+!/AGENT_GUIDE.md
+!/LICENSE
+!/README.md
+!/requirements.txt
 
-# 个人 X 光叠合核对图与个人评估报告
-05_outputs/overlay_checks/*
-!05_outputs/overlay_checks/.gitkeep
-05_outputs/reports/*
-!05_outputs/reports/.gitkeep
+# 01_raw_imaging
+!/01_raw_imaging/SimTK_下载清单.md
+!/01_raw_imaging/photos/.gitkeep
+!/01_raw_imaging/xrays_png/.gitkeep
 
-# 运行时环境、大型原始 .blend 与打包产物
-_runtime/conda_*/
-_runtime/tools/
-_runtime/desktop_app_bin/
-_runtime/pyi_build/
-_runtime/assets/z_anatomy/extracted/
-_runtime/assets/z_anatomy/*.zip
-_runtime/assets/z_anatomy/*.blend
-_runtime/assets/simtk/
+# 02_profiles
+!/02_profiles/body_profile.schema.json
+!/02_profiles/history/.gitkeep
+!/02_profiles/my_body.example.json
+!/02_profiles/poses/pose_stretch_cervical_retract.json
+!/02_profiles/poses/pose_stretch_jaw_tmj_balance.json
+!/02_profiles/poses/pose_stretch_scoliosis_open.json
 
-# 前端依赖与构建产物
-04_viewer/node_modules/
-04_viewer/dist/
+# 03_engine
+!/03_engine/anatomy_attachments.py
+!/03_engine/anatomy_zh_dict.py
+!/03_engine/app_icon_ceramic_v10.ico
+!/03_engine/build_twin.py
+!/03_engine/desktop_app.py
+!/03_engine/export_zanatomy_dual.py
+!/03_engine/opensim_exercise_solver.py
+!/03_engine/serve_viewer.py
 
-# Python / 系统缓存
+# 04_viewer
+!/04_viewer/dist/THIRD_PARTY.txt
+!/04_viewer/dist/app_icon.svg
+!/04_viewer/dist/data/exercises_data.json
+!/04_viewer/dist/data/twin_data.json
+!/04_viewer/dist/favicon.png
+!/04_viewer/dist/index.html
+!/04_viewer/dist/models/female_bones.glb
+!/04_viewer/dist/models/female_muscles.glb
+!/04_viewer/dist/models/male_bones.glb
+!/04_viewer/dist/models/male_muscles.glb
+!/04_viewer/index.html
+!/04_viewer/package-lock.json
+!/04_viewer/package.json
+!/04_viewer/public/THIRD_PARTY.txt
+!/04_viewer/public/app_icon.svg
+!/04_viewer/public/data/exercises_data.json
+!/04_viewer/public/data/twin_data.json
+!/04_viewer/public/favicon.png
+!/04_viewer/public/models/female_bones.glb
+!/04_viewer/public/models/female_muscles.glb
+!/04_viewer/public/models/male_bones.glb
+!/04_viewer/public/models/male_muscles.glb
+!/04_viewer/src/kinematics_sandbox.js
+!/04_viewer/src/main.js
+!/04_viewer/src/pose_json_io.js
+!/04_viewer/src/style.css
+!/04_viewer/vite.config.js
+!/04_viewer/dist/assets/index-*.css
+!/04_viewer/dist/assets/index-*.js
+
+# 05_mobile_viewer
+!/05_mobile_viewer/dist/THIRD_PARTY.txt
+!/05_mobile_viewer/dist/app_icon.svg
+!/05_mobile_viewer/dist/data/ex_fitness_bench.json
+!/05_mobile_viewer/dist/data/ex_fitness_deadlift.json
+!/05_mobile_viewer/dist/data/ex_fitness_ohp.json
+!/05_mobile_viewer/dist/data/ex_fitness_pullup.json
+!/05_mobile_viewer/dist/data/ex_fitness_row.json
+!/05_mobile_viewer/dist/data/ex_fitness_squat.json
+!/05_mobile_viewer/dist/data/exercises_manifest.json
+!/05_mobile_viewer/dist/data/twin_mobile.json
+!/05_mobile_viewer/dist/decoders/meshopt_decoder.module.js
+!/05_mobile_viewer/dist/favicon.png
+!/05_mobile_viewer/dist/icon-192.png
+!/05_mobile_viewer/dist/icon-512.png
+!/05_mobile_viewer/dist/index.html
+!/05_mobile_viewer/dist/manifest.webmanifest
+!/05_mobile_viewer/dist/models/female_bones.glb
+!/05_mobile_viewer/dist/models/female_muscles.glb
+!/05_mobile_viewer/dist/models/male_bones.glb
+!/05_mobile_viewer/dist/models/male_muscles.glb
+!/05_mobile_viewer/index.html
+!/05_mobile_viewer/package-lock.json
+!/05_mobile_viewer/package.json
+!/05_mobile_viewer/public/THIRD_PARTY.txt
+!/05_mobile_viewer/public/app_icon.svg
+!/05_mobile_viewer/public/data/ex_fitness_bench.json
+!/05_mobile_viewer/public/data/ex_fitness_deadlift.json
+!/05_mobile_viewer/public/data/ex_fitness_ohp.json
+!/05_mobile_viewer/public/data/ex_fitness_pullup.json
+!/05_mobile_viewer/public/data/ex_fitness_row.json
+!/05_mobile_viewer/public/data/ex_fitness_squat.json
+!/05_mobile_viewer/public/data/exercises_manifest.json
+!/05_mobile_viewer/public/data/twin_mobile.json
+!/05_mobile_viewer/public/decoders/meshopt_decoder.module.js
+!/05_mobile_viewer/public/favicon.png
+!/05_mobile_viewer/public/icon-192.png
+!/05_mobile_viewer/public/icon-512.png
+!/05_mobile_viewer/public/manifest.webmanifest
+!/05_mobile_viewer/public/models/female_bones.glb
+!/05_mobile_viewer/public/models/female_muscles.glb
+!/05_mobile_viewer/public/models/male_bones.glb
+!/05_mobile_viewer/public/models/male_muscles.glb
+!/05_mobile_viewer/src/asset_cache.js
+!/05_mobile_viewer/src/base.css
+!/05_mobile_viewer/src/batch.js
+!/05_mobile_viewer/src/edit.js
+!/05_mobile_viewer/src/kinematics_sandbox.js
+!/05_mobile_viewer/src/layout.js
+!/05_mobile_viewer/src/mobile.css
+!/05_mobile_viewer/src/mobile.js
+!/05_mobile_viewer/src/model.js
+!/05_mobile_viewer/src/normals.js
+!/05_mobile_viewer/src/pose_json_io.js
+!/05_mobile_viewer/src/rig.js
+!/05_mobile_viewer/src/stage.js
+!/05_mobile_viewer/src/start.js
+!/05_mobile_viewer/vite.config.js
+!/05_mobile_viewer/dist/assets/index-*.css
+!/05_mobile_viewer/dist/assets/index-*.js
+
+# docs
+!/docs/images/desktop_exercise.png
+!/docs/images/desktop_light.png
+!/docs/images/desktop_sandbox.png
+!/docs/images/mobile_touch.png
+
+# 05_outputs
+!/05_outputs/overlay_checks/.gitkeep
+!/05_outputs/reports/.gitkeep
+
+# _runtime
+!/_runtime/assets/z_anatomy/zanatomy_catalog.json
+
+# 本地环境、构建缓存与私有材料
+node_modules/
 __pycache__/
-*.pyc
-*.pyo
-.DS_Store
-Thumbs.db
-*.lnk
-
-*.png
-*.dcm
+.venv/
+.env*
+.agent_memory/
+.vite/
 *.log
-_runtime/assets/opencap/
-*.osim
-*.mot
+*.pem
+*.key
+*.pfx
+*.p12
+*.pyc
+*.map
+*.dcm
+*.bak
+*.tmp
+*.local

@@ -1,21 +1,12 @@
 # -*- coding: utf-8 -*-
 """
 无头 Blender 全量解剖提取与男女双模型导出引擎 (Z-Anatomy -> GLB + Catalog)
-1. 从 Z-Anatomy Startup.blend 提取 100% 全部真实医学 3D 骨骼(277+)、关节椎间盘、669 件肌肉及附属结构；
-2. 自动检测并规范化朝向与比例（脚底 Z=0，中线 X=0，正面朝 -Y -> glTF 后自动为 Three.js +Z，左侧 .l 在 +X）；
-3. 智能高质量减面（保持全部解剖精细纹理，同时确保浏览器 60 FPS 流畅加载与交互）；
-4. 用 PCA 沿每块肌肉真实纤维主轴提取起止锚点，导出 zanatomy_catalog.json 供生物力学引擎精确计算全部 669 块肌肉 ΔL%；
-5. 一次性生成两套完整模型：
-   - ♂ 男性全套：male_bones.glb / male_muscles.glb
-   - ♀ 女性全套（解剖二态性连续空间形变：宽骨盆/大Q角/窄肩收腰/柔和颅面/纤细四肢）：
-     female_bones.glb / female_muscles.glb
 """
 
 import json
 import math
 import os
 import re
-import shutil
 import sys
 from pathlib import Path
 
@@ -24,15 +15,14 @@ import numpy as np
 from mathutils import Vector
 
 # 允许导入同目录的中文解剖翻译字典
-ENGINE_DIR = Path(__file__).resolve().parent.parent / "03_engine"
+ENGINE_DIR = Path(__file__).resolve().parent
 if str(ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(ENGINE_DIR))
 
 from anatomy_zh_dict import classify_region_and_layer, parse_side, translate_muscle_name
 
-OUT_MODELS_DIR = Path(__file__).resolve().parent.parent / "04_viewer" / "public" / "models"
-OUT_DIST_MODELS_DIR = Path(__file__).resolve().parent.parent / "04_viewer" / "dist" / "models"
-CATALOG_PATH = Path(__file__).resolve().parent.parent / "_runtime" / "assets" / "z_anatomy" / "zanatomy_catalog.json"
+OUT_MODELS_DIR = ENGINE_DIR.parent / "04_viewer" / "public" / "models"
+CATALOG_PATH = ENGINE_DIR.parent / "_runtime" / "assets" / "z_anatomy" / "zanatomy_catalog.json"
 
 LABEL_SUFFIXES = ("-txt", ".t", ".j", ".g", ".s")
 
@@ -520,8 +510,6 @@ def main():
             "anchors_male": {"start": p_start_t, "mid": p_mid_t, "end": p_end_t},
         }
 
-
-    # 导出男性 2 个 GLB
     OUT_MODELS_DIR.mkdir(parents=True, exist_ok=True)
     export_selected_glb([x[1] for x in created_bones], OUT_MODELS_DIR / "male_bones.glb")
     export_selected_glb([x[1] for x in created_muscles], OUT_MODELS_DIR / "male_muscles.glb")
@@ -551,16 +539,9 @@ def main():
             "end": blender_to_three_vec(p_e),
         }
 
-
     export_selected_glb([x[1] for x in created_bones], OUT_MODELS_DIR / "female_bones.glb")
     export_selected_glb([x[1] for x in created_muscles], OUT_MODELS_DIR / "female_muscles.glb")
-
-    # 毫秒级同步全部 4 个 GLB 到 dist/models
-    if OUT_DIST_MODELS_DIR.parent.exists():
-        OUT_DIST_MODELS_DIR.mkdir(parents=True, exist_ok=True)
-        for p in [OUT_MODELS_DIR / f"{sex}_{group}.glb" for sex in ("male", "female") for group in ("bones", "muscles")]:
-            shutil.copy2(p, OUT_DIST_MODELS_DIR / p.name)
-
+    CATALOG_PATH.parent.mkdir(parents=True, exist_ok=True)
     CATALOG_PATH.write_text(json.dumps(catalog, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"\n[ALL DONE] 成功导出男女双套 100% 全量解剖模型！bones={len(catalog['bones'])}, muscles={len(catalog['muscles'])}", flush=True)
     print(f"[CATALOG] {CATALOG_PATH}", flush=True)
